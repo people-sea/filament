@@ -1,48 +1,64 @@
 .fi-fo-repeater {
-    display: grid;
-    gap: 0.75rem;
-    margin: 0;
+    @apply gap-fi-action m-0 grid min-w-0 p-0;
+
     border: 0;
-    padding: 0;
-    min-width: 0;
 
     & > legend {
-        padding: 0;
+        @apply mb-fi-field p-0;
     }
 }
 
 .fi-fo-repeater-items {
-    display: grid;
-    gap: 1rem;
+    @apply gap-fi-group grid;
 
     /* The items are in a schema, whose wrapper lays them out. */
     & > .fi-sc {
-        gap: 1rem;
+        @apply gap-fi-group;
     }
 }
 
 .fi-fo-repeater-item {
-    display: grid;
-    gap: 1rem;
-    border-radius: 0.75rem;
-    padding: 1rem;
-    box-shadow: 0 0 0 1px var(--fi-surface-ring-color);
+    @apply gap-fi-group rounded-fi-surface p-fi-group grid;
+
+    outline: var(--fi-border-width) solid var(--fi-surface-ring-color);
+}
+
+/* Keep the field readable when the actions need their own line. */
+.fi-fo-repeater-item[data-simple] {
+    @apply gap-fi-action flex flex-wrap items-start p-0;
+
+    outline: none;
+
+    & > .fi-sc {
+        @apply min-w-0 flex-1 basis-64;
+    }
+
+    /* Level with the control, even when a message shows under it. */
+    & > .fi-fo-repeater-item-actions {
+        @apply ms-auto max-w-full flex-wrap items-center;
+
+        min-height: var(--fi-control-min-height);
+    }
+
+    & > .fi-sc > * > .fi-fo-field-label {
+        @apply sr-only;
+    }
 }
 
 .fi-fo-repeater-item-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.75rem;
+    @apply gap-fi-action flex justify-end;
 }
 
 .fi-fo-repeater-item-action {
+    @apply p-0;
+
     border: 0;
     background: none;
-    padding: 0;
-    color: var(--fi-muted-text-color);
+    color: var(--fi-muted-color);
     font: inherit;
-    font-size: 0.875rem;
-    line-height: 1.25rem;
+    font-size: var(--fi-font-size-body);
+    font-weight: var(--font-weight-medium, 500);
+    line-height: var(--fi-line-height-tight);
     cursor: pointer;
 
     &:hover:not([aria-disabled='true']) {
@@ -51,12 +67,28 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--fi-focus-ring-color);
-        outline-offset: 2px;
+        outline: var(--fi-focus-width) solid var(--fi-focus-ring-color);
+        outline-offset: var(--fi-focus-offset);
     }
 
     &[aria-disabled='true'] {
-        opacity: 0.7;
+        opacity: var(--fi-opacity-disabled);
         cursor: default;
     }
+}
+
+.fi-fo-repeater-add {
+    @apply flex;
+
+    &[data-align='center'] {
+        @apply justify-center;
+    }
+
+    &[data-align='end'] {
+        @apply justify-end;
+    }
+}
+
+.fi-fo-repeater-add-between {
+    @apply flex justify-center;
 }

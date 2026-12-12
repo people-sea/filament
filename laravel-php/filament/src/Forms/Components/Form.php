@@ -1,0 +1,1078 @@
+<?php
+
+namespace Filament\Forms\Components;
+
+use Closure;
+use Filament\Context;
+use Filament\Expression;
+use Filament\Forms\Concerns\HasItemLimit;
+use Filament\Forms\Items;
+use Filament\Forms\State;
+use Filament\Persistence\ModelPersistence;
+use Filament\Schema;
+use Filament\Schema\Components\Component;
+use Filament\Schema\ResolvedComponent;
+use Filament\Schema\Tree;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
+use Illuminate\Validation\ValidationRuleParser;
+use LogicException;
+
+class Form extends Component
+{
+    use HasItemLimit;
+
+    public const DEFAULT_MAX_ITEMS = 500;
+
+    public const MAX_HOOKED_CHANGES = 100;
+
+    /** @var Closure(mixed ...): (array<string, mixed> | null) | null */
+    protected ?Closure $fillUsing = null;
+
+    /** @var Closure(mixed ...): void | null */
+    protected ?Closure $submitUsing = null;
+
+    protected ?ModelPersistence $persistence = null;
+
+    /** @var string | Expression<string> | Closure(mixed ...): string */
+    protected string | Expression | Closure $submitActionLabel = 'Save';
+
+    public function __construct(string $key)
+    {
+        $this->key = $key;
+    }
+
+    public static function make(string $key): static
+    {
+        return app(static::class, ['key' => $key]);
+    }
+
+    public function getType(): string
+    {
+        return 'form';
+    }
+
+    public function statePath(string $path): static
+    {
+        if ($path !== '') {
+            throw new LogicException('A form starts a fresh state boundary. Set state paths on layouts inside the form.');
+        }
+
+        return $this;
+    }
+
+    public function persistence(?ModelPersistence $mapping): static
+    {
+        $this->persistence = $mapping;
+
+        return $this;
+    }
+
+    public function getPersistence(?Context $context = null): ?ModelPersistence
+    {
+        $mapping = $this->persistence?->withSchema($this->getSchema());
+        $subjectType = $context === null ? $this->subjectBinding?->getSubjectType() : $context->getSubjectType();
+
+        return $subjectType === null ? $mapping : $mapping?->withModel($subjectType);
+    }
+
+    public function validate(): void
+    {
+        if ($this->persistence === null) {
+            return;
+        }
+
+        if ($this->subjectBinding === null || ($this->subjectBinding->getSubjectType() === null && ! $this->subjectBinding->isDynamic())) {
+            throw new LogicException('ModelPersistence requires an explicit subject() configuration.');
+        }
+
+        if ($this->fillUsing !== null || $this->submitUsing !== null) {
+            throw new LogicException('ModelPersistence cannot be combined with fillUsing() or submitUsing().');
+        }
+        $this->getPersistence()?->validate();
+    }
+
+    public function bindSubjectContext(Context $context, string $address): Context
+    {
+        $this->validate();
+        $context = parent::bindSubjectContext($context, $address);
+        $persistence = $this->getPersistence($context);
+        $persistence?->validate();
+        $persistence?->authorizeContext($context);
+
+        return $context;
+    }
+
+    public function schema(array | Schema | Closure $components): static
+    {
+        if ($components instanceof Closure) {
+            throw new LogicException('A form schema must be fixed. Put dynamic components in a section.');
+        }
+
+        return parent::schema($components);
+    }
+
+    public function fillUsing(Closure $callback): static
+    {
+        $this->fillUsing = $callback;
+
+        return $this;
+    }
+
+    public function submitUsing(Closure $callback): static
+    {
+        $this->submitUsing = $callback;
+
+        return $this;
+    }
+
+    /** @param string | Expression<string> | Closure $label */
+    public function submitActionLabel(string | Expression | Closure $label): static
+    {
+        $this->submitActionLabel = $label;
+
+        return $this;
+    }
+
+    protected function tree(Context $context, State $state, string $key, bool $isDisabled = false, bool $isBrowserInput = false): Tree
+    {
+        return new Tree($this->getSchema(), $context, $state, $key, $isDisabled, $this->getMaxItems($context), $isBrowserInput);
+    }
+
+    /** @return array{props: array{state: object, submitActionLabel: string}, schema: list<array<string, mixed>>, schemaColumns?: int} */
+    public function render(Context $context, string $key, bool $isDisabled = false): array
+    {
+        $context = $this->bindSubjectContext($context->at(new State)->withSubjectScope(null), $key);
+        $state = $this->initialState($context, $key);
+        $tree = $this->tree($context, $state, $key, $isDisabled);
+        $label = $this->evaluate($this->submitActionLabel, $context->at(clone $state)
+            ->withExpressionValues(static fn (string $path): mixed => $tree->expressionValue($context, $state, $path)));
+
+        return [
+            'props' => ['state' => (object) $tree->flat($context, $state), 'submitActionLabel' => $label],
+            'schema' => $tree->render($context, $state),
+            ...($this->getSchema()->getColumns() === 1 ? [] : ['schemaColumns' => $this->getSchema()->getColumns()]),
+        ];
+    }
+
+    protected function initialState(Context $context, string $key): State
+    {
+        $persistence = $this->getPersistence($context);
+        $filled = $persistence?->load($context) ?? ($this->fillUsing === null ? [] : ($this->evaluate($this->fillUsing, $context->at(new State)) ?? []));
+        $state = new State;
+        $this->complete($context, $state, $key, $filled, true);
+
+        return $state;
+    }
+
+    /**
+     * @param  array<array-key, mixed> | Closure(string, ?Field=): array{bool, mixed}  $source
+     * @param  array<string, mixed>  $defaults
+     */
+    protected function complete(Context $context, State $state, string $key, array | Closure $source = [], bool $convert = false, bool $isBrowserInput = false, array &$defaults = [], ?Closure $convertProtected = null): void
+    {
+        $filled = [];
+        $filledItems = [];
+        $defaultCollections = [];
+        $itemSources = new State;
+
+        for ($pass = 0; $pass < 32; $pass++) {
+            $tree = $this->tree($context, $state, $key, isBrowserInput: $isBrowserInput);
+            $missing = [];
+            $seen = [];
+
+            foreach ($tree->fields() as $entry) {
+                $fromFill = array_any($filledItems, static fn (string $parent): bool => str_starts_with($entry->path, $parent . '.'));
+                $filling = $convert || $fromFill;
+
+                if (($filling ? isset($filled[$entry->path]) : $state->has($entry->path)) || isset($seen[$entry->path])) {
+                    continue;
+                }
+
+                $seen[$entry->path] = true;
+
+                // Place source values first, so defaults can read later filled fields.
+                /** @var Field $field */
+                $field = $entry->component;
+
+                if ($fromFill) {
+                    $has = $itemSources->has($entry->path);
+                    $value = $itemSources->get($entry->path);
+                } elseif ($source instanceof Closure) {
+                    [$has, $value] = $source($entry->path, $field);
+                } else {
+                    $has = Arr::has($source, $entry->path);
+                    $value = Arr::get($source, $entry->path);
+                }
+
+                if ($filling && ! $has && $this->persistence !== null) {
+                    $hasRecordScope = true;
+
+                    foreach (array_reverse($entry->ancestors) as $ancestor) {
+                        if ($ancestor->component instanceof Field && $ancestor->component->getItemSchema() !== null) {
+                            $hasRecordScope = $ancestor->component->getRelationship() !== null;
+
+                            break;
+                        }
+                    }
+
+                    if ($hasRecordScope) {
+                        $value = $this->persistence->loadField($entry->context($context, $state), $field, $has);
+                    }
+                }
+
+                if ($has) {
+                    $state->set($entry->path, $value);
+                }
+
+                $missing[] = [$entry, $has, $value, $filling];
+            }
+
+            if ($missing === []) {
+                foreach ($defaultCollections as $path) {
+                    $defaults[$path] = $state->get($path);
+                }
+
+                return;
+            }
+
+            foreach ($missing as [$entry, $has, $value, $filling]) {
+                /** @var Field $field */
+                $field = $entry->component;
+                $here = $entry->context($context, $state);
+                $cachedDefault = ! $has && array_key_exists($entry->path, $defaults);
+
+                if (! $has) {
+                    $value = $cachedDefault ? $defaults[$entry->path] : ($defaults[$entry->path] = $field->getDefault($here));
+                } elseif ($filling) {
+                    $value = $field->fillValue($here, $value);
+                } elseif ($field->getItemSchema() === null && $convertProtected !== null) {
+                    $value = $convertProtected($entry->path, $field, $here, $value);
+                } elseif ($field->getItemSchema() !== null) {
+                    $value = Items::browser($value);
+
+                    if (($identity = $field->getItemIdentity()) !== null && $source instanceof Closure) {
+                        foreach (array_keys($value) as $itemKey) {
+                            $value[$itemKey][$identity] = $source("{$entry->path}.{$itemKey}.{$identity}")[1];
+                        }
+                    }
+                }
+
+                $filled[$entry->path] = true;
+
+                if (($filling || ! $has) && ! $cachedDefault && $field->getItemSchema() !== null) {
+                    $filledItems[] = $entry->path;
+
+                    if (! $has) {
+                        $defaultCollections[] = $entry->path;
+                    }
+                    $items = Items::keyed($value);
+                    $itemSources->set($entry->path, $items);
+                    $value = Items::skeleton($items, $field->getItemIdentity());
+                }
+                $state->set($entry->path, $value);
+            }
+        }
+
+        throw new LogicException("The components of form [{$key}] kept changing as their values filled in.");
+    }
+
+    /**
+     * The components resolved for the state's values, with their fields by path. Resolving runs schema callbacks, so this resolves again only once the values change.
+     *
+     * @param  array{array<array-key, mixed>, Tree, array<string, list<ResolvedComponent>>} | null  $memo
+     * @return array{array<array-key, mixed>, Tree, array<string, list<ResolvedComponent>>}
+     */
+    protected function resolved(Context $context, State $state, string $key, ?array &$memo, ?Tree $tree = null): array
+    {
+        if ($memo === null || $memo[0] !== $state->all()) {
+            $tree ??= $this->tree($context, $state, $key);
+            $fields = [];
+
+            foreach ($tree->fields() as $field) {
+                $fields[$field->path][] = $field;
+            }
+            $memo = [$state->all(), $tree, $fields];
+        }
+
+        return $memo;
+    }
+
+    /** @return list<string> */
+    protected function lockedPaths(Tree $tree, Context $context, State $state): array
+    {
+        $locked = [];
+
+        foreach ($tree->fields() as $entry) {
+            $path = $entry->path;
+            $locked[$path] = ($locked[$path] ?? true) && ($entry->isServerHidden($context, $state) || $entry->isDisabled($context, $state));
+        }
+
+        return array_map(strval(...), array_keys(array_filter($locked)));
+    }
+
+    /** @param array<string, mixed> $paths */
+    private function hasAncestorPath(array $paths, string $path): bool
+    {
+        while (($separator = strrpos($path, '.')) !== false) {
+            $path = substr($path, 0, $separator);
+
+            if (array_key_exists($path, $paths)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<string, mixed> | State $input */
+    protected function browserState(Context $context, string $key, array | State $input, ?State &$initial): State
+    {
+        $locked = [];
+        $restored = new State;
+        $projected = new State;
+        $loadedRoots = [];
+        $previousPaths = [];
+
+        for ($pass = 0; $pass < 32; $pass++) {
+            // Read a field only when the schema declares it. A sibling's default may reveal a field a hook already set.
+            $source = function (string $path, ?Field $field = null) use ($input, $locked, $restored, $projected, $loadedRoots): array {
+                $isLocked = isset($locked[$path]) || $this->hasAncestorPath($locked, $path);
+                $values = $isLocked ? $restored : $input;
+
+                // Later siblings start from the last projection, while conversion keeps its original source.
+                if ($isLocked && $field?->getItemSchema() === null && $restored->has($path) && $projected->has($path) && (isset($loadedRoots[$path]) || $this->hasAncestorPath($loadedRoots, $path))) {
+                    return [true, $projected->get($path)];
+                }
+
+                if (is_array($values)) {
+                    return [array_key_exists($path, $values), $values[$path] ?? null];
+                }
+
+                if (! $values->has($path)) {
+                    return [false, null];
+                }
+
+                $value = $values->get($path);
+
+                if ($field?->getItemSchema() !== null) {
+                    $items = Items::fromState($value);
+                    $values->set($path, $items);
+                    $value = array_map(strval(...), array_keys($items));
+                }
+
+                return [true, $value];
+            };
+
+            $state = new State;
+            $passDefaults = [];
+            $converted = false;
+            $nextProjected = new State;
+            $this->complete(
+                $context,
+                $state,
+                $key,
+                $source,
+                isBrowserInput: is_array($input),
+                defaults: $passDefaults,
+                convertProtected: function (string $path, Field $field, Context $here, mixed $value) use ($restored, $loadedRoots, $nextProjected, &$converted): mixed {
+                    if (! isset($loadedRoots[$path]) && ! $this->hasAncestorPath($loadedRoots, $path)) {
+                        return $value;
+                    }
+
+                    $normalized = $field->toBrowser($here, $restored->get($path));
+                    $converted = $converted || $normalized !== $value;
+                    $nextProjected->set($path, $normalized);
+
+                    return $normalized;
+                },
+            );
+
+            $tree = $this->tree($context, $state, $key);
+            $paths = $this->lockedPaths($tree, $context, $state);
+
+            if ($paths === $previousPaths && ! $converted) {
+                return $state;
+            }
+
+            $initial ??= $this->initialState($context, $key);
+            $previousPaths = $paths;
+            $pathSet = array_fill_keys($paths, true);
+            $projected = $nextProjected;
+            $conversionSources = $restored;
+            $restored = clone $state;
+            $loadedRoots = [];
+            $roots = [];
+            $missing = [];
+
+            foreach ($tree->fields() as $entry) {
+                if (! isset($pathSet[$entry->path])) {
+                    continue;
+                }
+
+                if (isset($roots[$entry->path]) || $this->hasAncestorPath($roots, $entry->path)) {
+                    continue;
+                }
+
+                $roots[$entry->path] = true;
+                [$hasInitial, $initialValue] = $this->initialValue($tree, $initial, $restored, $entry->path);
+
+                if ($hasInitial) {
+                    $restored->set($entry->path, $initialValue);
+                    $loadedRoots[$entry->path] = true;
+                } else {
+                    $missing[] = $entry->path;
+                }
+            }
+
+            if ($missing !== []) {
+                // Fill missing protected subtrees together, without their browser descendants.
+                $defaultState = new State;
+                $fallbackSources = new State;
+                $missingSet = array_fill_keys($missing, true);
+                $current = $this->tree($context, $restored, $key);
+
+                foreach ($current->fields() as $entry) {
+                    $path = $entry->path;
+                    // Leave out this pass's editable defaults too, which may have read forged values, so they are computed again from the restored ones.
+                    $isEditableDefault = (array_key_exists($path, $passDefaults) || $this->hasAncestorPath($passDefaults, $path)) && ! isset($roots[$path]) && ! $this->hasAncestorPath($roots, $path);
+
+                    if (isset($missingSet[$path]) || $this->hasAncestorPath($missingSet, $path) || $isEditableDefault) {
+                        continue;
+                    }
+
+                    /** @var Field $field */
+                    $field = $entry->component;
+                    $value = $restored->get($path);
+
+                    if ($field->getItemSchema() === null && (isset($loadedRoots[$path]) || $this->hasAncestorPath($loadedRoots, $path)) && $restored->has($path)) {
+                        $fallbackSources->set($path, $value);
+
+                        continue;
+                    }
+
+                    $defaultState->set($path, $field->getItemSchema() === null ? $value : Items::skeleton(Items::keyed($value), $field->getItemIdentity()));
+                }
+
+                // Compute them again on every pass, as an earlier pass may have read values that were protected only later.
+                $protectedDefaults = [];
+                $this->complete(
+                    $context,
+                    $defaultState,
+                    $key,
+                    source: static function (string $path) use ($fallbackSources, $conversionSources, $nextProjected): array {
+                        if (! $fallbackSources->has($path)) {
+                            return [false, null];
+                        }
+
+                        $value = $fallbackSources->get($path);
+
+                        return [true, $conversionSources->has($path) && $conversionSources->get($path) === $value && $nextProjected->has($path) ? $nextProjected->get($path) : $value];
+                    },
+                    defaults: $protectedDefaults,
+                    convertProtected: static function (string $path, Field $field, Context $here, mixed $value) use ($fallbackSources, $nextProjected): mixed {
+                        if (! $fallbackSources->has($path)) {
+                            return $value;
+                        }
+
+                        $normalized = $field->toBrowser($here, $fallbackSources->get($path));
+                        $nextProjected->set($path, $normalized);
+
+                        return $normalized;
+                    },
+                );
+
+                foreach ($missing as $path) {
+                    $restored->set($path, $defaultState->get($path));
+                }
+            }
+
+            $locked = [];
+            $current = $this->tree($context, $restored, $key);
+
+            foreach ($current->fields() as $entry) {
+                $path = $entry->path;
+
+                if (isset($pathSet[$path]) && ! $this->hasAncestorPath($locked, $path)) {
+                    $locked[$path] = true;
+                }
+            }
+        }
+
+        if (is_array($input)) {
+            throw ValidationException::withMessages(['state' => "The form's protected values could not be resolved."]);
+        }
+
+        throw new LogicException("The protected fields of form [{$key}] kept changing.");
+    }
+
+    /** @return array{bool, mixed} */
+    protected function initialValue(Tree $tree, State $initial, State $state, string $path): array
+    {
+        $parts = explode('.', $path);
+        $loaded = [];
+
+        for ($index = 0; $index < count($parts); $index++) {
+            $loaded[] = $parts[$index];
+            $prefix = implode('.', array_slice($parts, 0, $index + 1));
+            $identity = $tree->itemIdentity($prefix);
+
+            if ($identity === null || ! isset($parts[$index + 1])) {
+                continue;
+            }
+            $selector = $state->get($prefix . '.' . $parts[$index + 1] . '.' . $identity);
+
+            if ($selector === null) {
+                return [false, null];
+            }
+            $matched = null;
+
+            foreach (Items::keyed($initial->get(implode('.', $loaded))) as $itemKey => $item) {
+                $candidate = $item[$identity] ?? null;
+
+                if ((is_string($selector) || is_int($selector)) && (is_string($candidate) || is_int($candidate)) && (string) $selector === (string) $candidate) {
+                    $matched = (string) $itemKey;
+
+                    break;
+                }
+            }
+
+            if ($matched === null) {
+                throw ValidationException::withMessages([$path => 'The record identifier is invalid.']);
+            }
+            $loaded[] = $matched;
+            $index++;
+        }
+        $loadedPath = implode('.', $loaded);
+
+        return [$initial->has($loadedPath), $initial->get($loadedPath)];
+    }
+
+    /**
+     * @param  array{component: string, method: string, arguments: array<string, mixed>, state: array<string, mixed>, updated: list<string>, old: array<string, mixed>}  $request
+     * @return array<string, mixed>
+     */
+    public function call(Context $context, string $key, array $request, bool $isDisabled = false): array
+    {
+        $context = $this->bindSubjectContext($context->at(new State)->withSubjectScope(null), $key);
+        $initial = null;
+        // Every field of a form that a disabled component encloses holds its initial value, whatever the browser sends.
+        $state = $isDisabled ? $this->initialState($context, $key) : $this->browserState($context, $key, $request['state'], $initial);
+        $tree = $this->tree($context, $state, $key);
+        $entry = $tree->find($request['component']);
+        $method = $entry?->component->getMethods()[$request['method']] ?? null;
+        $isForm = $request['component'] === $key;
+
+        abort_unless($isForm ? in_array($request['method'], ['submit', 'afterStateUpdated'], true) : $method !== null, 404);
+        abort_if($isForm && $isDisabled, 403, 'This component is disabled.');
+
+        if (! $isForm) {
+            if ($entry === null || $method === null || $entry->isHidden($context, $state)) {
+                abort(404);
+            }
+
+            if (! $method->isWriting()) {
+                return ['result' => $method->call($entry->context($context, $state), $request['arguments'], $entry->component)];
+            }
+
+            abort_if($isDisabled || $entry->isDisabled($context, $state), 403, 'This component is disabled.');
+        }
+
+        $before = clone $state;
+        $updated = array_values(array_unique(array_reverse($request['updated'])));
+        $updated = array_reverse($updated);
+        $memo = null;
+        [, , $fields] = $this->resolved($context, $state, $key, $memo, $tree);
+        $updated = array_values(array_filter($updated, static fn (string $path): bool => isset($fields[$path])));
+        $hooked = 0;
+
+        foreach ($updated as $path) {
+            foreach ($fields[$path] as $field) {
+                foreach ([...$field->ancestors, $field] as $ancestor) {
+                    if ($ancestor->component->getAfterStateUpdated() !== null) {
+                        $hooked++;
+
+                        continue 3;
+                    }
+                }
+            }
+        }
+
+        if ($hooked > static::MAX_HOOKED_CHANGES) {
+            throw ValidationException::withMessages(['updated' => 'Too many fields changed at once.']);
+        }
+
+        foreach ($hooked > 0 ? $updated : [] as $path) {
+            // Resolve again only after a hook changed the values, as a hook may attach hooks to later paths.
+            foreach ($this->resolved($context, $state, $key, $memo)[2][$path] ?? [] as $field) {
+                if ($field->isHidden($context, $state) || $field->isDisabled($context, $state)) {
+                    continue;
+                }
+
+                if ($hook = $field->component->getAfterStateUpdated()) {
+                    /** @var Field $component */
+                    $component = $field->component;
+                    $old = isset($request['old'][$path]) ? $component->toBrowser($field->context($context, $state), $request['old'][$path]) : null;
+                    $component->evaluate($hook, $field->context($context, $state, true, $old));
+                }
+            }
+        }
+
+        $result = null;
+        $methodChangedState = false;
+        $subjectsChanged = false;
+
+        if ($method !== null) {
+            $entry = $this->resolved($context, $state, $key, $memo)[1]->find($request['component']);
+            $method = $entry?->component->getMethods()[$request['method']] ?? null;
+
+            if ($entry === null || $method === null || $entry->isHidden($context, $state)) {
+                abort(404);
+            }
+            abort_if($isDisabled || $entry->isDisabled($context, $state), 403, 'This component is disabled.');
+            $beforeMethod = $state->all();
+            $writing = $entry->context($context, $state, true)->writingSubjects();
+            $result = $method->call($writing, $request['arguments'], $entry->component);
+            $rollbackSubjects = $writing->publishSubjects($subjectsChanged);
+            $afterMethod = new Tree($this->getSchema(), $context, $state, $key, maxItems: PHP_INT_MAX);
+
+            if ($afterMethod->getItemCount() > $this->getMaxItems($context)) {
+                $state = new State($beforeMethod);
+                $rollbackSubjects();
+                $subjectsChanged = false;
+            }
+            $methodChangedState = $state->all() !== $beforeMethod;
+
+            if ($subjectsChanged) {
+                // Components resolved for the replaced subjects may differ, even for the same values.
+                $memo = null;
+            }
+        }
+
+        $this->bubble($context, $state, $key, $updated, $methodChangedState ? $request['component'] : null, $memo);
+
+        // Keep writes separate from defaults: conversion can reveal fields or protect values that defaults read.
+        $written = $state;
+        $originals = [];
+
+        for ($pass = 0; $pass < 32; $pass++) {
+            // Hooks and methods cannot overwrite protected values or introduce unknown paths.
+            $state = $this->browserState($context, $key, $written, $initial);
+            $afterTree = $this->tree($context, $state, $key);
+            $locked = array_fill_keys($this->lockedPaths($afterTree, $context, $state), true);
+            $converted = false;
+            $seen = [];
+
+            foreach ($afterTree->fields() as $field) {
+                $path = $field->path;
+
+                if (isset($seen[$path]) || isset($locked[$path]) || $this->hasAncestorPath($locked, $path) || ! $written->has($path)) {
+                    continue;
+                }
+
+                $original = array_key_exists($path, $originals) ? $originals[$path] : $written->get($path);
+
+                if ($before->has($path) && $original === $before->get($path)) {
+                    continue;
+                }
+
+                /** @var Field $component */
+                $component = $field->component;
+
+                if ($component->getItemSchema() !== null) {
+                    continue;
+                }
+
+                $seen[$path] = true;
+
+                // Reconvert the original write when settings change, rather than a potentially lossy representation.
+                $originals[$path] = $original;
+                $value = $component->toBrowser($field->context($context, $state), $original);
+
+                if ($value !== $state->get($path)) {
+                    $written->set($path, $value);
+                    $state->set($path, $value);
+                    $converted = true;
+                }
+            }
+
+            if (! $converted) {
+                break;
+            }
+        }
+
+        if ($converted) {
+            throw new LogicException("The values of form [{$key}] kept changing as they converted to browser representation.");
+        }
+
+        // Normalize outgoing browser edits without changing the input used for validation.
+        $browserState = clone $state;
+
+        foreach ($afterTree->fields() as $field) {
+            if (isset($seen[$field->path]) || isset($locked[$field->path]) || $this->hasAncestorPath($locked, $field->path) || ! array_key_exists($field->path, $request['state'])) {
+                continue;
+            }
+
+            /** @var Field $component */
+            $component = $field->component;
+
+            if ($component->getItemSchema() !== null) {
+                continue;
+            }
+
+            $seen[$field->path] = true;
+            $value = $component->toBrowser($field->context($context, $state), $state->get($field->path));
+            $browserState->set($field->path, $value);
+        }
+
+        $afterTree = $this->tree($context, $browserState, $key);
+        $response = ['result' => $result];
+        $changes = [];
+        $replaced = [];
+        $flat = $afterTree->flat($context, $browserState);
+
+        foreach ($afterTree->fields() as $entry) {
+            if (! $entry->component instanceof Field || ($identity = $entry->component->getItemIdentity()) === null) {
+                continue;
+            }
+
+            foreach (Items::keyed($browserState->get($entry->path)) as $itemKey => $item) {
+                $prefix = $entry->path . '.' . $itemKey . '.';
+
+                if (($item[$identity] ?? null) !== ($request['state'][$prefix . $identity] ?? null)) {
+                    $replaced[] = $prefix;
+                }
+            }
+        }
+
+        foreach ($flat as $path => $value) {
+            if (! array_key_exists($path, $request['state']) || ($value !== $request['state'][$path] && ! isset($locked[$path]))) {
+                $changes[$path] = $value;
+            }
+
+            foreach ($replaced as $prefix) {
+                if (str_starts_with($path, $prefix)) {
+                    $changes[$path] = $value;
+
+                    break;
+                }
+            }
+        }
+
+        if ($changes !== []) {
+            $response['state'] = (object) $changes;
+        }
+
+        if ($isForm && $request['method'] === 'submit') {
+            $errors = $this->handleSubmit($context, $state, $key);
+
+            if ($errors === []) {
+                $rendered = $this->render($context, $key);
+                $response['submitted'] = ['state' => $rendered['props']['state'], 'schema' => $rendered['schema']];
+
+                return $response;
+            }
+
+            $response['errors'] = (object) $errors;
+        }
+
+        return [...$response, ...$this->renderAfter($context, $browserState, $key, $updated, $method !== null ? $request['component'] : null, $subjectsChanged)];
+    }
+
+    /**
+     * @param  list<string>  $updated
+     * @param  array{array<array-key, mixed>, Tree, array<string, list<ResolvedComponent>>} | null  $memo
+     */
+    protected function bubble(Context $context, State $state, string $key, array $updated, ?string $methodKey, ?array &$memo = null): void
+    {
+        $ran = [];
+        $limit = null;
+
+        for ($runs = 0; ; $runs++) {
+            [, $tree, $fields] = $this->resolved($context, $state, $key, $memo);
+            $chains = [];
+
+            foreach ($updated as $path) {
+                $start = 0;
+
+                foreach ($fields[$path] ?? [] as $field) {
+                    if (! $field->isHidden($context, $state) && ! $field->isDisabled($context, $state)) {
+                        $chains[$path . ':' . $start++] = $field->ancestors;
+                    }
+                }
+            }
+
+            if ($methodKey !== null && ($entry = $tree->find($methodKey))) {
+                $chains['method'] = [...$entry->ancestors, $entry];
+            }
+
+            $pending = [];
+
+            foreach ($chains as $change => $chain) {
+                $chain = array_values(array_filter($chain, static fn (ResolvedComponent $entry): bool => $entry->component->getAfterStateUpdated() !== null));
+
+                foreach ($chain as $level => $entry) {
+                    $identity = $change . ':' . $level;
+
+                    if (! isset($ran[$identity])) {
+                        $pending[$entry->location]['entry'] = $entry;
+                        $pending[$entry->location]['identities'][] = $identity;
+                    }
+                }
+            }
+
+            if ($pending === []) {
+                return;
+            }
+
+            $limit ??= count($pending) + 32;
+
+            if ($runs >= $limit) {
+                throw new LogicException("The components of form [{$key}] kept changing as their hooks ran.");
+            }
+
+            uasort($pending, static fn (array $first, array $second): int => count($second['entry']->ancestors) <=> count($first['entry']->ancestors));
+            $next = reset($pending);
+
+            foreach ($next['identities'] as $identity) {
+                $ran[$identity] = true;
+            }
+
+            $entry = $next['entry'];
+
+            if (! $entry->isHidden($context, $state) && ! $entry->isDisabled($context, $state) && ($hook = $entry->component->getAfterStateUpdated())) {
+                $entry->component->evaluate($hook, $entry->context($context, $state, true));
+            }
+        }
+    }
+
+    /** @return array<string, string> */
+    protected function handleSubmit(Context $context, State $state, string $key): array
+    {
+        $tree = $this->tree($context, $state, $key);
+        $locked = array_fill_keys($this->lockedPaths($tree, $context, $state), true);
+        $values = new State;
+        $errors = [];
+        $submitted = [];
+        $validationValues = new State;
+        $fields = [];
+        $skipped = [];
+        $excluded = [];
+        $leftOut = [];
+        $unvalidated = [];
+
+        foreach ($tree->fields() as $entry) {
+            /** @var Field $field */
+            $field = $entry->component;
+            $here = $entry->context($context, $state);
+            $hidden = $entry->isHidden($context, $state);
+            $disabled = $entry->isDisabled($context, $state);
+            $submitHidden = ! $hidden;
+            $submitDisabled = ! $disabled;
+
+            foreach ([...$entry->ancestors, $entry] as $ancestor) {
+                if ($ancestor->component instanceof Field) {
+                    $submitHidden = $submitHidden || $ancestor->component->isSubmittedWhenHidden($ancestor->context($context, $state));
+                    $submitDisabled = $submitDisabled || $ancestor->component->isSubmittedWhenDisabled($ancestor->context($context, $state));
+                }
+            }
+
+            if (array_any($entry->ancestors, static fn (ResolvedComponent $ancestor): bool => isset($skipped[$ancestor->location]))) {
+                continue;
+            }
+
+            if (! $submitHidden || ! $submitDisabled) {
+                $validationValues->set($entry->path, $state->get($entry->path));
+                $skipped[$entry->location] = true;
+
+                continue;
+            }
+
+            // A field left out of the submission, by itself or with a field around it, may opt out of validation, and so do the fields inside one that does.
+            $isLeftOut = array_any($entry->ancestors, static fn (ResolvedComponent $ancestor): bool => isset($leftOut[$ancestor->location])) || ! $field->isSubmitted($here);
+
+            if ($isLeftOut) {
+                $leftOut[$entry->location] = true;
+            }
+
+            if (array_any($entry->ancestors, static fn (ResolvedComponent $ancestor): bool => isset($unvalidated[$ancestor->location])) || ($isLeftOut && ! $field->isValidated($here))) {
+                $unvalidated[$entry->location] = true;
+            }
+
+            $value = $field->toSubmitted($here, $state->get($entry->path));
+            $validationValues->set($entry->path, $value);
+            $fields[] = [$entry, $value];
+        }
+
+        foreach ($fields as [$entry, $value]) {
+            /** @var Field $field */
+            $field = $entry->component;
+            $here = $entry->context($context, $state);
+
+            if (! isset($locked[$entry->path]) && ! isset($unvalidated[$entry->location])) {
+                // Validate against the field's container, so rule field names resolve relative to it, as `Get` does.
+                $name = $entry->container === '' ? $entry->path : substr($entry->path, strlen($entry->container) + 1);
+                $data = $entry->container === '' ? $validationValues->all() : $validationValues->get($entry->container);
+                $data = is_array($data) ? $data : [];
+                Arr::set($data, $name, $value);
+                $validator = Validator::make($data, [$name => ['bail', ...$field->getRules($here)]], $field->getValidationMessages($here), [$name => $field->getValidationAttribute($here)]);
+
+                // Let Laravel expand conditional rules before moving exclusions ahead of required/type checks.
+                $exclusions = [];
+                $rules = [];
+
+                foreach (Arr::wrap($validator->getRules()[$name]) as $rule) {
+                    if (is_string($rule) && in_array(ValidationRuleParser::parse($rule)[0], ['Exclude', 'ExcludeIf', 'ExcludeUnless', 'ExcludeWith', 'ExcludeWithout'], true)) {
+                        $exclusions[] = $rule;
+                    } else {
+                        $rules[] = $rule;
+                    }
+                }
+
+                if ($exclusions !== []) {
+                    $validator->setRules([$name => [...$exclusions, ...$rules]]);
+                }
+
+                if ($validator->fails()) {
+                    $errors[$entry->path] = $validator->errors()->first($name);
+
+                    continue;
+                }
+
+                if (! Arr::has($validator->validated(), $name)) {
+                    $excluded[$entry->location] = true;
+
+                    continue;
+                }
+            }
+
+            if ($field->isSubmitted($here)) {
+                $submitted[] = [$entry, $value];
+            } else {
+                $excluded[$entry->location] = true;
+            }
+        }
+
+        if ($errors !== []) {
+            return $errors;
+        }
+
+        $collections = [];
+        $submittedPaths = [];
+
+        foreach ($submitted as [$entry, $value]) {
+            if (array_any($entry->ancestors, static fn (ResolvedComponent $ancestor): bool => isset($excluded[$ancestor->location]))) {
+                continue;
+            }
+            /** @var Field $field */
+            $field = $entry->component;
+            $submittedPaths[$entry->path] = true;
+
+            if ($field->getItemSchema() !== null) {
+                $values->set($entry->path, Items::skeleton(Items::keyed($value), $field->getItemIdentity()));
+                $collections[] = $entry;
+            } else {
+                $values->set($entry->path, $field->submitValue($entry->context($context, $state), $value));
+            }
+        }
+
+        foreach (array_reverse($collections) as $entry) {
+            /** @var Field $field */
+            $field = $entry->component;
+            $items = array_values(Items::keyed($values->get($entry->path)));
+
+            // A simple repeater's items each become the value of the one field they hold.
+            if (($name = $field->getSimpleItem()) !== null) {
+                $items = array_map(static fn (array $item): mixed => Arr::get($item, $name), $items);
+            }
+            $values->set($entry->path, $field->submitValue($entry->context($context, $state), $items));
+        }
+
+        try {
+            if ($this->submitUsing !== null || $this->persistence !== null) {
+                $writing = $context->at($values)->writingSubjects();
+
+                if ($this->persistence !== null) {
+                    $this->getPersistence($writing)?->save($writing, $state, $tree, $submittedPaths);
+                } else {
+                    $this->evaluate($this->submitUsing, $writing, ['data' => $values->all()]);
+                }
+                $writing->publishSubjects();
+            }
+        } catch (ValidationException $exception) {
+            $messages = $exception->validator->errors();
+
+            foreach ($messages->keys() as $path) {
+                $errors[$path] = $messages->first($path);
+            }
+
+            return $errors;
+        }
+
+        return [];
+    }
+
+    /**
+     * @param  list<string>  $updated
+     * @return array<string, mixed>
+     */
+    protected function renderAfter(Context $context, State $state, string $key, array $updated, ?string $methodKey, bool $subjectsChanged = false): array
+    {
+        if ($updated === [] && $methodKey === null) {
+            return [];
+        }
+
+        $tree = $this->tree($context, $state, $key);
+        $targets = [];
+        $full = $methodKey !== null;
+        $methodEntry = $methodKey === null ? null : $tree->find($methodKey);
+
+        if (! $subjectsChanged && $methodEntry?->component instanceof Field && $methodEntry->component->getItemSchema() !== null) {
+            $full = false;
+            $targets[$methodEntry->key] = $methodEntry;
+
+            foreach ([...$methodEntry->ancestors, $methodEntry] as $ancestor) {
+                if ($ancestor->component->getAfterStateUpdated() !== null) {
+                    $full = true;
+
+                    break;
+                }
+            }
+        }
+
+        foreach ($tree->fields() as $entry) {
+            if (! in_array($entry->path, $updated, true)) {
+                continue;
+            }
+
+            /** @var Field $field */
+            $field = $entry->component;
+            $keys = $field->getRenderKeys($entry->context($context, $state));
+            $full = $full || $keys === [];
+
+            foreach ($keys as $target) {
+                $relativeParent = substr($entry->parentKey, strlen($key) + 1);
+                $target = $tree->find($key . '.' . State::relative($relativeParent, $target));
+
+                if ($target === null) {
+                    $full = true;
+                } else {
+                    $targets[$target->key] = $target;
+                }
+            }
+        }
+
+        if ($full || $targets === []) {
+            return ['schema' => $tree->render($context, $state)];
+        }
+
+        $nodes = [];
+
+        foreach ($targets as $target) {
+            $nodes[$target->key] = $tree->renderNode($target, $context, $state);
+        }
+
+        return ['nodes' => (object) $nodes];
+    }
+}

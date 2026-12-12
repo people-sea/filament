@@ -36,7 +36,7 @@ it('can prepare query for no constraints for a BelongsToMany relationship', func
             ->teams()
             ->orderBy('id')
             ->orderBy((new Team)->qualifyColumn('name'))
-            ->orderBy('team_user.role')
+            ->orderBy('team_user.role'),
     );
 
     expect($preparedQuery->toBase())
@@ -63,7 +63,7 @@ it('can prepare query for no constraints for a BelongsToMany relationship', func
         ]);
 
     $preparedQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints(
-        $user->teams()->orderByRaw("CASE WHEN role = 'admin' THEN 1 ELSE 2 END")
+        $user->teams()->orderByRaw("CASE WHEN role = 'admin' THEN 1 ELSE 2 END"),
     );
 
     expect($preparedQuery->toBase())
@@ -80,7 +80,7 @@ it('can prepare query for no constraints for a BelongsToMany relationship', func
         ]);
 
     $preparedQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints(
-        $user->teams()->orderBy(new Expression("CASE WHEN role = 'some_other_role' THEN 1 ELSE 2 END"))
+        $user->teams()->orderBy(new Expression("CASE WHEN role = 'some_other_role' THEN 1 ELSE 2 END")),
     );
 
     expect($preparedQuery->toBase())
@@ -95,7 +95,7 @@ it('can prepare query for no constraints for a BelongsToMany relationship', func
         ->direction->toBe('asc');
 
     $preparedQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints(
-        $user->teams()->orderByRaw('role DESC')
+        $user->teams()->orderByRaw('role DESC'),
     );
 
     expect($preparedQuery->toBase())
@@ -371,7 +371,7 @@ it('leaves binding-free pivot constraints and other relationships intact', funct
     expect($preparedQuery->getRawBindings()['join'])->toBe([])
         ->and($preparedQuery->getRawBindings()['where'])->toBe(['Excluded']);
 });
-it('removes only the relationship\'s own constraints', function (string $model, string $relationshipName): void {
+it("removes only the relationship's own constraints", function (string $model, string $relationshipName): void {
     $record = match ($model) {
         User::class => User::factory()->create(['team_id' => Team::factory()->create()->id]),
         Team::class => Team::factory()->create(),
@@ -405,7 +405,7 @@ it('keeps the constraints of other relationships used to create the relationship
     expect($relationship->getBindings())->toBe([$user->team_id]);
 });
 
-it('hydrates the related records\' keys when ordered by a pivot column with the same name', function (): void {
+it("hydrates the related records' keys when ordered by a pivot column with the same name", function (): void {
     $user = User::factory()->create();
     [$firstTeam, $secondTeam] = Team::factory()->count(2)->create();
     $user->teams()->attach($secondTeam);

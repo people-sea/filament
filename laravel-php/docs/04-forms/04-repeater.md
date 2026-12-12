@@ -1,0 +1,238 @@
+---
+title: Repeater
+---
+
+## Introduction
+
+A repeater holds an ordered list of items with the same fields. You can nest repeaters and place sections or custom components inside each item:
+
+```php
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+
+Repeater::make('members')
+    ->schema([
+        TextInput::make('name')
+            ->required(),
+        Select::make('role')
+            ->options(['member' => 'Member', 'lead' => 'Team lead'])
+            ->default('member'),
+    ]);
+```
+
+Users can add, delete, duplicate and reorder items with buttons. Table layouts and drag-and-drop ordering are not implemented yet.
+
+## Choosing each item's fields
+
+Pass a callback to `schema()` to choose fields from the current item's values. Make controlling fields live to show changes immediately:
+
+```php
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Get;
+
+Repeater::make('contacts')
+    ->schema(static fn (Get $get): array => [
+        TextInput::make('kind')
+            ->default('person')
+            ->live(),
+        $get('kind') === 'company'
+            ? TextInput::make('company_name')
+                ->required()
+            : TextInput::make('name')
+                ->required(),
+    ]);
+```
+
+The callback reads state inside the item, including nested items. Use `../../` to read fields beside the repeater, or `/` for the form root. Inject `Context` to read `getItemKey()` and `getItemIndex()`: the key follows the item through reordering, while the zero-based index reflects its current position. These selectors are untrusted, not record identities or authorization checks.
+
+A newly appearing field receives its default; an edited field keeps its value. Removed fields leave state, validation and submission. Return a `Schema` to configure each item's columns as well as its components. The last `schema()` call replaces the previous configuration. Callbacks do not run during startup checks; duplicate keys and overlapping field paths fail when the schema resolves. Keep callbacks read-only and authorize from the request or server-owned data, since users can select branches through browser state.
+
+## Filling and submitting items
+
+The form's `fillUsing()` loads a list of associative arrays. Its `submitUsing()` receives the items as a list in their current order, without their browser item keys:
+
+```php
+use Filament\Forms\Components\Form;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\TextInput;
+use Illuminate\Http\Request;
+
+Form::make('team')
+    ->fillUsing(static fn (Request $request): array => $request->session()->get('team', [
+        'members' => [['name' => 'Ada Lovelace']],
+    ]))
+    ->schema([
+        Repeater::make('members')
+            ->schema([
+                TextInput::make('name')
+                    ->required(),
+            ]),
+    ])
+    ->submitUsing(static fn (Request $request, array $data) => $request->session()->put('team', $data));
+```
+
+The repeater starts empty when no source exists. `default()` is not supported; supply items through `fillUsing()` instead. A repeater's `fillUsing()` receives its raw list or keyed array before keys are assigned, and its child fields fill from the transformed items. Its `submitUsing()` receives an ordered list after child omissions and submission transformations, including nested repeaters, have been applied.
+
+Each working item has a key. A loaded list uses `0`, `1` and so on; newly added items get random keys. These keys identify UI items, not database records. Never use them as authorization or record ownership checks. Ordinary repeaters do not load or save relationships.
+
+## Repeating one field
+
+When each item holds just one value, such as an email address to invite, pass that field to `simple()` instead of a schema. The repeater shows each field beside its item's buttons where space allows, without the field's label, and its value is a flat list of the field's values:
+
+```php
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\TextInput;
+
+Repeater::make('invitations')
+    ->simple(
+        TextInput::make('email')
+            ->email()
+            ->required(),
+    );
+```
+
+The form's `fillUsing()` loads a list of values, such as `['dan@example.com', 'ryan@example.com']`, and its `submitUsing()` receives one. Each item still has a browser key and holds its value under the field's name, so validation errors show at `invitations.<item key>.email`, and callbacks inside an item read it with `$context->get('email')`. A hook that sets the items sets them that way too, such as `[['email' => 'dan@example.com']]`. The field may be a repeater with `simple()` too, for a list of lists, or a custom field.
+
+Calling `simple()` replaces the `schema()`, and calling `schema()` replaces `simple()`. A simple repeater can't [edit related records](#editing-related-records), as their items need more than one value.
+
+Nested simple repeaters keep the same unframed layout. Use an ordinary outer repeater if users need visually distinct groups.
+
+## Reading and changing item state
+
+Inside an item, callback state paths are relative to that item. Use `../../` to reach fields beside the repeater, or `/` to start at the form root:
+
+```php
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Get;
+
+TextInput::make('name')
+    ->helperText(static fn (Get $get): string => 'Team: ' . ($get('../../team_name') ?? 'Untitled'));
+```
+
+For example, the `name` field in item `abc` of `members` has the full state path `members.abc.name`. Server callbacks see a repeater's value as an ordered associative array keyed by item key. Browser expressions see only its ordered list of keys, matching browser state, and cannot read server-hidden fields. [Field callbacks](01-overview.md#field-callbacks) provide `Get`, `Set`, `Context` and native Laravel dependency injection.
+
+Hidden or disabled parent collections omit their descendants unless the parent opts into submission with `submittedWhenHidden()` or `submittedWhenDisabled()`. These opt-ins also apply to its descendants. `submitted(false)` still validates the descendants but omits the whole collection. Protected collections restore their server-owned subtree before submission; browser-added children cannot replace it. Hidden and disabled settings derived from editable state are still controlled by the user, so use server-owned data for access decisions.
+
+## Editing related records
+
+Configure `relationship()` when a repeater edits an owned collection with [persistence](07-persistence.md#saving-owned-relationships):
+
+```php
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\TextInput;
+
+Repeater::make('comments')
+    ->relationship()
+    ->schema([
+        TextInput::make('body')
+            ->required(),
+    ]);
+```
+
+The relationship name defaults to the field name. Pass `relationship('comments')` explicitly when the field uses a different name. You can pass optional persistence customization by name with `relationship(persistence: $persistence)`.
+
+The repeater preserves an item's `_record` selector through filling, reordering, validation and submission. It remains separate from the browser item key. Existing items retain selectors and new items submit `null`. Duplication is disabled, and direct duplicate requests return 403.
+
+Relationship configuration enables identity automatically. The form must opt into persistence to load and save the collection. Permission to persist the main record covers its configured owned relationships; an optional related `ModelPersistence` object can add checks or customize saving, but cannot bypass a denied main-record write. No Laravel relationship policy runs unless you explicitly configure it. For manual forms, `recordIdentity()` remains available to carry selectors without automatic persistence. It does not load, authorize or save relationships by itself. Treat `_record` as untrusted input and resolve it through the owning relationship.
+
+> [!WARNING]
+> With persistence enabled, removing an existing item deletes its owned record after authorization. Submitting an empty collection deletes all its existing records. See [removing related records](07-persistence.md#removing-related-records).
+
+Protected child fields follow record selectors rather than browser keys. Renaming or reordering browser keys cannot select another record's protected values. To retain row order after saving and reloading, configure an [`orderColumn()` on the related persistence policy](07-persistence.md#saving-related-row-order). Without an order column, Filament retains the relationship's ordering and appends the primary key as a tie-breaker. Reordering is not persisted.
+
+## Setting the add button label
+
+Use `addActionLabel()` to change the button's text:
+
+```php
+use Filament\Forms\Components\Repeater;
+
+Repeater::make('members')
+    ->addActionLabel('Add member');
+```
+
+<DynamicSetting language="php" methods="addActionLabel()" expressions="browser" />
+
+## Preventing changes to the items
+
+The user adds, deletes, duplicates and reorders items until you prevent it using the `addable()`, `deletable()`, `duplicable()` and `reorderable()` methods. The fields inside the items stay editable:
+
+```php
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\TextInput;
+
+Repeater::make('members')
+    ->addable(false)
+    ->deletable(false)
+    ->duplicable(false)
+    ->reorderable(false)
+    ->schema([TextInput::make('name')]);
+```
+
+<DynamicSetting language="php" methods="addable() deletable() duplicable() reorderable()" expressions="browser" />
+
+`addable()` and `reorderable()` are evaluated for the whole repeater, and `deletable()` and `duplicable()` for each item, inside it, so `$context->get()` reads the item's own fields:
+
+```php
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Get;
+
+Repeater::make('members')
+    ->deletable(static fn (Get $get): bool => $get('role') !== 'owner')
+    ->schema([
+        TextInput::make('name'),
+        TextInput::make('role'),
+    ]);
+```
+
+In per-item callbacks, `$subject` and `$parentSubject` refer to the item's bound record and its parent. `$value` still contains the whole repeater's current value; use `$context->get()` to read the current item's fields.
+
+The browser hides the buttons for changes these settings don't allow, and the server evaluates them again for each request, so a request that makes one anyway changes nothing. They control the repeater's own buttons, not what the form submits: the submit handler still receives the items the browser holds, so validate them there, such as their count, when a rule must hold for the saved data.
+
+## Inserting items between others
+
+You may let the user add an item between two others using `addBetween()`, which shows a button between each pair of items. Its label is "Insert between" until you set another using `addBetweenActionLabel()`:
+
+```php
+use Filament\Forms\Components\Repeater;
+
+Repeater::make('members')
+    ->addBetween()
+    ->addBetweenActionLabel('Add a member here');
+```
+
+The new item gets its fields' defaults, and the repeater's `afterStateUpdated()` hook runs, as for an item added at the end. Adding between items needs `addable()` too, and stops at the repeater's item limit.
+
+<DynamicSetting language="php" methods="addBetween() addBetweenActionLabel()" expressions="browser" />
+
+## Aligning the add button
+
+The add button sits at the start of the line under the items until you move it using `addActionAlignment()`:
+
+```php
+use Filament\Forms\Alignment;
+use Filament\Forms\Components\Repeater;
+
+Repeater::make('members')
+    ->addActionAlignment(Alignment::Center);
+```
+
+<DynamicSetting language="php" methods="addActionAlignment()" expressions="browser" />
+
+## Limiting processed items
+
+Each repeater processes at most 100 items, and the form at most 500 items across all nested repeaters. Set `maxItems()` on a field or form to change these processing limits. Its callback receives the request and dependency injection but no form state, so a browser cannot choose its own limit:
+
+```php
+use Filament\Forms\Components\Repeater;
+
+Repeater::make('members')
+    ->maxItems(25);
+```
+
+<DynamicSetting language="php" methods="maxItems()" expressions="none" />
+
+Exceeding a limit in browser state returns HTTP 422 before expanding those items' schemas. Adding or duplicating past either the field or form limit changes nothing. Exceeding a limit in a server fill or hook is an application error. These limits bound processing; use native Laravel validation rules for business requirements such as a minimum item count.

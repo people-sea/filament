@@ -55,6 +55,7 @@
                                 "$any",
                                 "$any",
                                 "$any",
+                                "$any",
                                 "$any"
                             ]
                         }
@@ -65,7 +66,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "concealed",
                     "method": "afterStateUpdated",
@@ -93,7 +94,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "concealed",
                     "method": "submit",

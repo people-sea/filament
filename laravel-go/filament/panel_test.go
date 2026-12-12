@@ -1,0 +1,259 @@
+package filament_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/config"
+	"go.laravel.com/inertia"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/middleware"
+	"go.laravel.com/session"
+	"go.laravel.com/web"
+
+	"github.com/filamentphp/filament-laravel-go"
+)
+
+func TestAPanelRedirectsToItsFirstPage(t *testing.T) {
+	client := newClient(t, filament.NewPanel("admin").Pages(filament.NewPage("posts"), filament.NewPage("users")))
+
+	client.WithoutRedirects().Get("/admin").AssertRedirect("/admin/posts")
+	client.Get("/admin/users").AssertOK()
+}
+
+func TestAPanelPathIsNormalized(t *testing.T) {
+	for path, want := range map[string]string{
+		"":         "/",
+		"/":        "/",
+		"//":       "/",
+		"app":      "/app",
+		"/app/":    "/app",
+		"team/app": "/team/app",
+	} {
+		t.Run(path, func(t *testing.T) {
+			client := newClient(t, filament.NewPanel("admin").Path(path).Pages(filament.NewPage("posts")))
+
+			url := want + "/posts"
+			if want == "/" {
+				url = "/posts"
+			}
+
+			client.WithoutRedirects().Get(want).AssertRedirect(url)
+			client.Get(url).
+				AssertOK().
+				AssertProp("panel.path", want).
+				AssertProp("panel.navigation.0.url", url)
+		})
+	}
+}
+
+func TestAPanelPageSendsThePanelAndItsNavigation(t *testing.T) {
+	client := newClient(t, filament.NewPanel("admin").
+		BrandName("Acme").
+		Pages(filament.NewPage("dashboard").Title("Dashboard"), filament.NewPage("settings")))
+
+	client.Get("/admin/settings").
+		AssertOK().
+		AssertInertia("filament/Page").
+		AssertProp("panel", map[string]any{
+			"id":        "admin",
+			"path":      "/admin",
+			"brandName": "Acme",
+			"navigation": []map[string]any{
+				{"label": "Dashboard", "url": "/admin/dashboard", "active": false},
+				{"label": "settings", "url": "/admin/settings", "active": true},
+			},
+		}).
+		AssertProp("page", map[string]any{"title": "settings", "methodsUrl": "/admin/settings", "schema": []any{}})
+}
+
+func TestANewPanelHasADashboard(t *testing.T) {
+	client := newClient(t, filament.NewPanel("admin"))
+
+	client.Get("/admin/dashboard").AssertOK().AssertProp("panel.brandName", "admin").AssertProp("page.title", "Dashboard")
+}
+
+func TestAPanelPagePassesItsThemeToTheRootView(t *testing.T) {
+	client := newClient(t,
+		filament.NewPanel("admin"),
+		filament.NewPanel("app").ViteTheme("resources/css/filament/app/theme.css"),
+	)
+
+	client.Get("/admin/dashboard").
+		AssertOK().
+		AssertSee(`data-theme="node_modules/@filament-hq/ui/core/theme.css"`).
+		AssertSee(`data-page-component="node_modules/@filament-hq/ui/react/pages/page.tsx"`)
+
+	client.Get("/app/dashboard").
+		AssertOK().
+		AssertSee(`data-theme="resources/css/filament/app/theme.css"`).
+		AssertSee(`data-page-component="node_modules/@filament-hq/ui/react/pages/page.tsx"`)
+}
+
+func TestAPanelNamesItsRoutes(t *testing.T) {
+	client := newPage(t, filament.NewForm("form"))
+
+	for name, want := range map[string]string{
+		"filament.admin":                    "/admin",
+		"filament.admin.pages.edit":         editPage,
+		"filament.admin.pages.edit.methods": methodsURL,
+	} {
+		if url := client.Route(name); url != want && url != "http://localhost"+want {
+			t.Errorf("route %q is %q, want %q", name, url, want)
+		}
+	}
+}
+
+type routedRecord struct {
+	ID string
+}
+
+type routedPageQuery struct {
+	Record string `json:"record"`
+}
+
+func TestAPanelPreservesPageQueryInputsForMethodRecordResolution(t *testing.T) {
+	subject := filament.NewSubject[routedRecord]().ResolveUsing(func(ctx *filament.Context) (*routedRecord, error) {
+		query, err := ctx.Request().Query[routedPageQuery]()
+		return &routedRecord{ID: query.Record}, err
+	})
+	client := newClient(t, filament.NewPanel("admin").Path("staff").Pages(filament.NewPage("edit").Schema([]filament.Component{
+		filament.NewForm("form").Subject(subject).Schema([]filament.Component{
+			filament.NewTextInput("title"),
+			filament.NewText("").Content(func(ctx *filament.Context) (string, error) {
+				record, err := ctx.Subject[routedRecord]()
+				if err != nil {
+					return "", err
+				}
+
+				return record.ID, nil
+			}),
+		}),
+	})))
+	url := "/staff/edit?record=project%2F42&filters%5B%5D=open&filters%5B%5D=mine"
+	client.Get(url).AssertOK().AssertProp("page.methodsUrl", url).AssertProp("page.schema.0.schema.1.props.content", "project/42")
+	client.PostJSON(url, map[string]any{
+		"component": "form", "method": "submit", "state": map[string]any{"title": "Changed", "record": "forged"},
+		"arguments": map[string]any{"record": "forged"},
+	}).AssertOK().AssertJSONPath("submitted.schema.1.props.content", "project/42")
+}
+
+func TestAPanelRunsItsMiddlewareOnEveryRoute(t *testing.T) {
+	requireKey := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		if r.Header.Get("X-Key") != "secret" {
+			return web.Abort(http.StatusForbidden)
+		}
+
+		return next(r)
+	})
+
+	client := newClient(t, filament.NewPanel("admin").
+		Middleware(requireKey).
+		Pages(filament.NewPage("edit").Schema([]filament.Component{filament.NewForm("form").Schema([]filament.Component{filament.NewSelect("status").Live(true)})})))
+
+	options := map[string]any{"component": "form", "method": "afterStateUpdated", "updated": []string{"status"}}
+
+	client.Get("/admin").AssertForbidden()
+	client.Get(editPage).AssertForbidden()
+	client.PostJSON(methodsURL, options).AssertForbidden()
+
+	allowed := client.WithHeader("X-Key", "secret")
+	allowed.WithoutRedirects().Get("/admin").AssertRedirect(editPage)
+	allowed.Get(editPage).AssertOK()
+	allowed.PostJSON(methodsURL, options).AssertOK()
+}
+
+func TestAPanelReplacesOnlyItsBaseGroupAndRetainsAdditionsAndNativeProtections(t *testing.T) {
+	trace := func(name string) web.Middleware {
+		return web.MiddlewareFunc(func(request *web.Request, next web.Next) *web.Response {
+			order := request.Header.Get("X-Middleware-Trace")
+			if order != "" {
+				order += ","
+			}
+			request.Header.Set("X-Middleware-Trace", order+name)
+			response := next(request)
+
+			return response.WithHeader("X-Middleware-Trace", request.Header.Get("X-Middleware-Trace"))
+		})
+	}
+	denyHost := web.MiddlewareFunc(func(*web.Request, web.Next) *web.Response {
+		return web.Abort(http.StatusUnauthorized)
+	})
+	requirePass := web.MiddlewareFunc(func(request *web.Request, next web.Next) *web.Response {
+		if request.Header.Get("X-Pass") == "" {
+			return web.Abort(http.StatusForbidden)
+		}
+
+		return next(request)
+	})
+	group := web.Stack{
+		middleware.EncryptCookies{},
+		middleware.StartSession{Store: session.NewMemoryStore(120 * time.Minute)},
+		middleware.ValidateCSRFToken{},
+		inertia.Middleware{},
+		trace("base"),
+	}
+	panel := filament.NewPanel("staff").
+		Middleware(trace("first"), requirePass).
+		MiddlewareGroup(web.Stack{denyHost}).
+		MiddlewareGroup(group).
+		Middleware(trace("second")).
+		Pages(filament.NewPage("settings").Schema([]filament.Component{
+			filament.NewForm("settings").
+				FillUsing(func(ctx *filament.Context) (any, error) {
+					name := ctx.Request().Session().Get("staff.name")
+					if name == nil {
+						name = "Initial"
+					}
+
+					return map[string]any{"name": name}, nil
+				}).
+				SubmitUsing(func(ctx *filament.Context, values map[string]any) error {
+					ctx.Request().Session().Put("staff.name", values["name"])
+					return nil
+				}).
+				Schema([]filament.Component{filament.NewTextInput("name")}),
+		}))
+	group[0] = denyHost
+	client := laraveltest.New(t, laravel.Options{
+		Packages: []laravel.Package{
+			filament.NewPanel("admin"),
+			panel,
+			filament.NewPanel("bare").MiddlewareGroup(nil).Middleware(trace("bare")),
+		},
+		Middleware: func(stack *laravel.Middleware, _ *config.Config) {
+			stack.Global.Append(trace("global"))
+			stack.Web.Append(denyHost)
+		},
+		Views: fstest.MapFS{"app.html": {Data: []byte(rootView)}},
+	}, laraveltest.Env(map[string]string{"DATABASE_URL": ""}))
+
+	client.WithoutRedirects().Get("/admin").AssertUnauthorized()
+	client.Get("/admin/dashboard").AssertUnauthorized()
+	client.PostJSON("/admin/dashboard", map[string]any{}).AssertUnauthorized()
+	client.WithoutRedirects().Get("/bare").AssertRedirect("/bare/dashboard").
+		AssertHeader("X-Middleware-Trace", "global,bare")
+	client.Get("/staff").AssertForbidden()
+	client.Get("/staff/settings").AssertForbidden()
+	client.PostJSON("/staff/settings", map[string]any{}).AssertForbidden()
+
+	allowed := client.WithHeader("X-Pass", "1")
+	allowed.WithoutRedirects().Get("/staff").AssertRedirect("/staff/settings").
+		AssertHeader("X-Middleware-Trace", "global,base,first,second")
+	allowed.Get("/staff/settings").AssertOK().AssertInertia("filament/Page").
+		AssertHeader("X-Middleware-Trace", "global,base,first,second").
+		AssertProp("page.schema.0.props.state.name", "Initial")
+
+	body := map[string]any{"component": "settings", "method": "submit", "state": map[string]any{"name": "North Studio"}}
+	allowed.WithHeader("Sec-Fetch-Site", "cross-site").PostJSON("/staff/settings", body).AssertStatus(419)
+	allowed.PostJSON("/staff/settings", body).AssertOK().AssertJSONPath("submitted.state.name", "North Studio").
+		AssertHeader("X-Middleware-Trace", "global,base,first,second")
+	allowed.Get("/staff/settings").AssertOK().AssertProp("page.schema.0.props.state.name", "North Studio")
+	allowed.WithHeader("X-Inertia", "true").PostJSON("/staff/settings", body).AssertBadRequest()
+	allowed.Post("/staff/settings", nil).AssertStatus(http.StatusUnsupportedMediaType)
+	allowed.PostJSON("/staff/settings", map[string]any{"padding": strings.Repeat("x", 512*1024)}).AssertStatus(http.StatusRequestEntityTooLarge)
+}

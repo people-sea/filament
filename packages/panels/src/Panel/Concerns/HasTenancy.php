@@ -270,7 +270,7 @@ trait HasTenancy
 
     public function getTenant(string $key): Model
     {
-        if ($this->resolveTenantUsing) {
+        if ($this->resolveTenantUsing instanceof Closure) {
             return $this->evaluate($this->resolveTenantUsing, [
                 'key' => $key,
             ]);

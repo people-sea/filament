@@ -1,10 +1,10 @@
 {
-    "description": "A field with `submitted(false)` validates but doesn't submit; a field that an expression hides, with `submitted_when_hidden(true)`, submits the browser's value, validated, while one hidden by a fixed value submits its initial value whatever the browser sends; a disabled field with `submitted_when_disabled(true)` submits the value the server holds, whatever the browser sends; and `submitted_state_using` transforms the value the submit handler receives, but not the state.",
+    "description": "A field with `submitted(false)` validates but doesn't submit; a field that an expression hides, with `submitted_when_hidden(true)`, submits the browser's value, validated, while one hidden by a fixed value submits its initial value whatever the browser sends; a disabled field with `submitted_when_disabled(true)` submits the value the server holds, whatever the browser sends; and `submit_using` transforms the value the submit handler receives, but not the state.",
     "steps": [
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "submission",
                     "method": "submit",
@@ -28,7 +28,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "submission",
                     "method": "submit",
@@ -62,6 +62,10 @@
                                 "type": "text",
                                 "key": "submission.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "email: \"ada@example.com\", pin: \"1234\", plan: \"free\", token: \"t1\""
                                 }
                             }

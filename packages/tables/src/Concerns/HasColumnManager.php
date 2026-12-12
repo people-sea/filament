@@ -196,7 +196,7 @@ trait HasColumnManager
         if ($this->getTable()->persistsColumnsInSession()) {
             session()->put(
                 $this->getTableColumnsSessionKey(),
-                $this->tableColumns
+                $this->tableColumns,
             );
         }
     }
@@ -209,7 +209,7 @@ trait HasColumnManager
 
         session()->put(
             $this->getHasReorderedTableColumnsSessionKey(),
-            $wasReordered || $this->hasReorderedTableColumns()
+            $wasReordered || $this->hasReorderedTableColumns(),
         );
     }
 
@@ -257,8 +257,8 @@ trait HasColumnManager
             'columns' => array_values(
                 array_map(
                     fn (Column $column): array => $this->mapTableColumnToArray($column),
-                    $group->getColumns()
-                )
+                    $group->getColumns(),
+                ),
             ),
         ];
     }
@@ -358,7 +358,7 @@ trait HasColumnManager
 
         $syncedItem['columns'] = $this->syncGroupFromDefaultTableColumnState(
             $syncedItem['columns'],
-            $matchingItem['columns'] ?? []
+            $matchingItem['columns'] ?? [],
         );
 
         if (empty($syncedItem['columns'])) {
@@ -390,7 +390,7 @@ trait HasColumnManager
         $syncedItem['columns'] = collect($item['columns'])
             ->map(fn (array $item) => $this->syncItemFromTableColumnState(
                 $item,
-                $matchingItem['columns'] ?? []
+                $matchingItem['columns'] ?? [],
             ))
             ->all();
 
@@ -422,7 +422,7 @@ trait HasColumnManager
             ->all();
 
         $newColumnsToAdd = collect($defaultColumns)
-            ->reject(fn (array $column) => in_array($column['name'], $existingNames))
+            ->reject(fn (array $column): bool => in_array($column['name'], $existingNames))
             ->values();
 
         return $updatedColumns
@@ -467,11 +467,11 @@ trait HasColumnManager
     protected function getNewDefaultColumnStateItems(array $defaultState): array
     {
         $existingKeys = collect($this->tableColumns)
-            ->map(fn (array $item) => $item['type'] . ':' . $item['name'])
+            ->map(fn (array $item): string => $item['type'] . ':' . $item['name'])
             ->all();
 
         return collect($defaultState)
-            ->reject(fn (array $item) => in_array($item['type'] . ':' . $item['name'], $existingKeys))
+            ->reject(fn (array $item): bool => in_array($item['type'] . ':' . $item['name'], $existingKeys))
             ->values()
             ->all();
     }
@@ -485,8 +485,8 @@ trait HasColumnManager
     {
         return collect($items)
             ->first(
-                fn (array $candidate) => $candidate['type'] === $item['type'] &&
-                $candidate['name'] === $item['name']
+                fn (array $candidate): bool => $candidate['type'] === $item['type'] &&
+                $candidate['name'] === $item['name'],
             );
     }
 
@@ -501,7 +501,7 @@ trait HasColumnManager
         $flattenedColumnState = $this->flattenTableColumnStateItems($this->tableColumns);
 
         $matchingDefaultColumns = collect($flattenedDefaultColumnState)
-            ->filter(fn (string $key) => in_array($key, $flattenedColumnState))
+            ->filter(fn (string $key): bool => in_array($key, $flattenedColumnState))
             ->values()
             ->all();
 

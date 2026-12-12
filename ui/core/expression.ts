@@ -1,4 +1,5 @@
 import type { Expression, FormValue } from './contract'
+import { ownValue } from './object'
 
 /**
  * The value of `expression` for a form's `values`, flat by state path, as the
@@ -9,7 +10,7 @@ export function evaluate(
     values: Record<string, FormValue>,
 ): FormValue {
     if ('state' in expression) {
-        return values[expression.state] ?? null
+        return ownValue(values, expression.state) ?? null
     }
 
     if ('value' in expression) {
@@ -136,7 +137,7 @@ function toNumber(value: FormValue): number | null {
 }
 
 /**
- * Unicode's White_Space characters, which Go's `strings.TrimSpace` and Rust's `str::trim`
+ * Unicode's White_Space characters, which Rust's `str::trim` and Go's `strings.TrimSpace`
  * remove, unlike JavaScript's `trim()`, which also removes U+FEFF and keeps U+0085.
  */
 const whiteSpace =

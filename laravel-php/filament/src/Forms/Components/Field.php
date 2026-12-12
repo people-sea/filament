@@ -1,0 +1,413 @@
+<?php
+
+namespace Filament\Forms\Components;
+
+use Closure;
+use Filament\Context;
+use Filament\Expression;
+use Filament\Forms\Concerns\HasItemLimit;
+use Filament\Schema;
+use Filament\Schema\Components\Component;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
+use LogicException;
+use stdClass;
+
+abstract class Field extends Component
+{
+    use HasItemLimit;
+
+    public const DEFAULT_MAX_ITEMS = 100;
+
+    protected ?string $attribute = null;
+
+    public function attribute(?string $attribute): static
+    {
+        $this->attribute = $attribute;
+
+        return $this;
+    }
+
+    public function getAttribute(): string
+    {
+        return $this->attribute ?? $this->getName();
+    }
+
+    /** The context is inside the item; null checks fixed configuration without running callbacks. */
+    public function getItemSchema(?Context $context = null): ?Schema
+    {
+        return null;
+    }
+
+    /**
+     * The props of one item's `repeater-item` node besides its `item` key, for a field with an item schema. The
+     * context is inside the item, so `$context->get('status')` reads its fields. Settings sent with `$context->prop()`
+     * send their expressions too.
+     *
+     * @return array<string, mixed>
+     */
+    public function getItemProps(Context $context): array
+    {
+        return [];
+    }
+
+    /**
+     * The name of the one field each item holds, for a field with an item schema whose value is a flat list of that
+     * field's values, such as a simple repeater, or `null` for a list of arrays. The form fills each item from one
+     * value, holding it under this name, and submits each item as its value.
+     */
+    public function getSimpleItem(): ?string
+    {
+        return null;
+    }
+
+    public function getItemIdentity(): ?string
+    {
+        return ($this->getRelationship() !== null && $this->getItemSchema() !== null) ? '_record' : null;
+    }
+
+    /** @var string | Expression<string> | Closure(mixed ...): string | null */
+    protected string | Expression | Closure | null $label = null;
+
+    /** @var string | Expression<string> | Closure(mixed ...): string | null */
+    protected string | Expression | Closure | null $helperText = null;
+
+    /** @var bool | Expression<bool> | Closure(mixed ...): bool */
+    protected bool | Expression | Closure $isRequired = false;
+
+    protected mixed $default = null;
+
+    /** @var bool | Expression<bool> | Closure(mixed ...): bool */
+    protected bool | Expression | Closure $isSubmitted = true;
+
+    /** @var bool | Expression<bool> | Closure(mixed ...): bool */
+    protected bool | Expression | Closure $isValidated = true;
+
+    /** @var bool | Expression<bool> | Closure(mixed ...): bool */
+    protected bool | Expression | Closure $isSubmittedWhenHidden = false;
+
+    /** @var bool | Expression<bool> | Closure(mixed ...): bool */
+    protected bool | Expression | Closure $isSubmittedWhenDisabled = false;
+
+    /** @var Closure(mixed ...): mixed | null */
+    protected ?Closure $fillUsing = null;
+
+    /** @var Closure(mixed ...): mixed | null */
+    protected ?Closure $submitUsing = null;
+
+    /** @var bool | Closure(mixed ...): bool */
+    protected bool | Closure $isLive = false;
+
+    /** @var bool | Closure(mixed ...): bool */
+    protected bool | Closure $isLiveOnBlur = false;
+
+    /** @var int | Closure(mixed ...): (int | null) | null */
+    protected int | Closure | null $liveDebounce = null;
+
+    /** @var list<string> | Expression<list<string>> | Closure(mixed ...): list<string> */
+    protected array | Expression | Closure $rendersOnly = [];
+
+    /** @var bool | Expression<bool> | Closure(mixed ...): bool */
+    protected bool | Expression | Closure $rendersOnlyItself = false;
+
+    /** @var list<mixed> | Closure(mixed ...): list<mixed> */
+    protected array | Closure $rules = [];
+
+    /** @var array<string, string> | Closure(mixed ...): array<string, string> */
+    protected array | Closure $validationMessages = [];
+
+    /** @var string | Closure(mixed ...): string | null */
+    protected string | Closure | null $validationAttribute = null;
+
+    public function __construct(protected string $name)
+    {
+        $this->key = $name;
+    }
+
+    public static function make(string $name): static
+    {
+        return app(static::class, ['name' => $name]);
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+
+    public function statePath(string $path): static
+    {
+        if ($path !== '') {
+            throw new LogicException('A field uses its name as its state path. Set the name when constructing the field.');
+        }
+
+        return $this;
+    }
+
+    /** @param string | Expression<string> | Closure | null $label */
+    public function label(string | Expression | Closure | null $label): static
+    {
+        $this->label = $label;
+
+        return $this;
+    }
+
+    public function getLabel(Context $context): string
+    {
+        return $this->evaluate($this->label, $context) ?? Str::ucfirst(str_replace(['-', '_'], ' ', Str::kebab(Str::afterLast($this->getName(), '.'))));
+    }
+
+    public function getValidationAttribute(Context $context): string
+    {
+        $attribute = $this->evaluate($this->validationAttribute, $context);
+
+        if ($attribute !== null) {
+            return $attribute;
+        }
+
+        $label = $this->getLabel($context);
+
+        return preg_match('/^\p{Uppercase}/u', mb_substr($label, 1, 1)) ? $label : Str::lcfirst($label);
+    }
+
+    /** @param string | Expression<string> | Closure | null $text */
+    public function helperText(string | Expression | Closure | null $text): static
+    {
+        $this->helperText = $text;
+
+        return $this;
+    }
+
+    /** @param bool | Expression<bool> | Closure $condition */
+    public function required(bool | Expression | Closure $condition = true): static
+    {
+        $this->isRequired = $condition;
+
+        return $this;
+    }
+
+    public function isRequired(Context $context): bool
+    {
+        return $this->evaluateBoolean($this->isRequired, $context);
+    }
+
+    public function default(mixed $value): static
+    {
+        $this->default = $value;
+
+        return $this;
+    }
+
+    public function getDefault(Context $context): mixed
+    {
+        return $this->fillValue($context, $this->evaluate($this->default, $context));
+    }
+
+    public function fillUsing(Closure $callback): static
+    {
+        $this->fillUsing = $callback;
+
+        return $this;
+    }
+
+    public function fillValue(Context $context, mixed $value): mixed
+    {
+        $value = $this->fillUsing === null ? $value : $this->evaluate($this->fillUsing, $context, ['value' => $value]);
+
+        if (($name = $this->getSimpleItem()) !== null) {
+            $value = $value instanceof stdClass ? (array) $value : $value;
+
+            if (is_array($value)) {
+                $value = array_map(static fn (mixed $item): array => Arr::undot([$name => $item]), $value);
+            }
+        }
+
+        return $this->toBrowser($context, $value);
+    }
+
+    /** @param bool | Expression<bool> | Closure $condition */
+    public function submitted(bool | Expression | Closure $condition = true): static
+    {
+        $this->isSubmitted = $condition;
+
+        return $this;
+    }
+
+    public function isSubmitted(Context $context): bool
+    {
+        return $this->evaluateBoolean($this->isSubmitted, $context);
+    }
+
+    /** @param bool | Expression<bool> | Closure $condition */
+    public function validated(bool | Expression | Closure $condition = true): static
+    {
+        $this->isValidated = $condition;
+
+        return $this;
+    }
+
+    public function isValidated(Context $context): bool
+    {
+        return $this->evaluateBoolean($this->isValidated, $context);
+    }
+
+    /** @param bool | Expression<bool> | Closure $condition */
+    public function submittedWhenHidden(bool | Expression | Closure $condition = true): static
+    {
+        $this->isSubmittedWhenHidden = $condition;
+
+        return $this;
+    }
+
+    public function isSubmittedWhenHidden(Context $context): bool
+    {
+        return $this->evaluateBoolean($this->isSubmittedWhenHidden, $context);
+    }
+
+    /** @param bool | Expression<bool> | Closure $condition */
+    public function submittedWhenDisabled(bool | Expression | Closure $condition = true): static
+    {
+        $this->isSubmittedWhenDisabled = $condition;
+
+        return $this;
+    }
+
+    public function isSubmittedWhenDisabled(Context $context): bool
+    {
+        return $this->evaluateBoolean($this->isSubmittedWhenDisabled, $context);
+    }
+
+    public function submitUsing(Closure $callback): static
+    {
+        $this->submitUsing = $callback;
+
+        return $this;
+    }
+
+    public function toSubmitted(Context $context, mixed $value): mixed
+    {
+        return $value;
+    }
+
+    public function submitValue(Context $context, mixed $value): mixed
+    {
+        return $this->submitUsing === null ? $value : $this->evaluate($this->submitUsing, $context, ['value' => $value]);
+    }
+
+    public function toBrowser(Context $context, mixed $value): mixed
+    {
+        return $value;
+    }
+
+    /** @param list<mixed> | Closure $rules */
+    public function rules(array | Closure $rules): static
+    {
+        $this->rules = $rules;
+
+        return $this;
+    }
+
+    /** @param array<string, string> | Closure $messages */
+    public function validationMessages(array | Closure $messages): static
+    {
+        $this->validationMessages = $messages;
+
+        return $this;
+    }
+
+    /** @return array<string, string> */
+    public function getValidationMessages(Context $context): array
+    {
+        return $this->evaluate($this->validationMessages, $context);
+    }
+
+    public function validationAttribute(string | Closure | null $attribute): static
+    {
+        $this->validationAttribute = $attribute;
+
+        return $this;
+    }
+
+    /** @return list<mixed> */
+    public function getRules(Context $context): array
+    {
+        return [$this->isRequired($context) ? 'required' : 'nullable', ...$this->getTypeRules($context), ...$this->evaluate($this->rules, $context)];
+    }
+
+    /** @return list<mixed> */
+    protected function getTypeRules(Context $context): array
+    {
+        return [];
+    }
+
+    public function live(bool | Closure $condition = true, bool | Closure $onBlur = false, int | Closure | null $debounce = null): static
+    {
+        $this->isLive = $condition;
+        $this->isLiveOnBlur = $onBlur;
+        $this->liveDebounce = $debounce;
+
+        return $this;
+    }
+
+    public function isLive(Context $context): bool
+    {
+        return $this->evaluateBoolean($this->isLive, $context);
+    }
+
+    public function isLiveOnBlur(Context $context): bool
+    {
+        return $this->evaluateBoolean($this->isLiveOnBlur, $context);
+    }
+
+    public function getLiveDebounce(Context $context): ?int
+    {
+        $debounce = $this->evaluate($this->liveDebounce, $context);
+
+        if ($debounce !== null && $debounce < 0) {
+            throw new LogicException('The live debounce must be a non-negative integer number of milliseconds or null.');
+        }
+
+        return $debounce ?: null;
+    }
+
+    /** @param list<string> | Expression<list<string>> | Closure $keys */
+    public function rendersOnly(array | Expression | Closure $keys): static
+    {
+        $this->rendersOnly = $keys;
+
+        return $this;
+    }
+
+    /** @param bool | Expression<bool> | Closure $condition */
+    public function rendersOnlyItself(bool | Expression | Closure $condition = true): static
+    {
+        $this->rendersOnlyItself = $condition;
+
+        return $this;
+    }
+
+    /** @return list<string> */
+    public function getRenderKeys(Context $context): array
+    {
+        return [...$this->evaluate($this->rendersOnly, $context), ...($this->evaluateBoolean($this->rendersOnlyItself, $context) ? [$this->getKey() ?? ''] : [])];
+    }
+
+    public function getProps(Context $context): array
+    {
+        return [
+            'name' => $this->getName(),
+            'label' => $this->label instanceof Expression ? $context->prop('label', $this->label, $this) : $this->getLabel($context),
+            'helperText' => $this->evaluateText($this->helperText, $context, 'helperText'),
+            'required' => $this->isRequired instanceof Expression ? $this->evaluateBoolean($this->isRequired, $context, 'required') : $this->isRequired($context),
+            'disabled' => $this->isDisabled($context),
+            'live' => $this->isLive($context) ? ['onBlur' => $this->isLiveOnBlur($context), 'debounce' => $this->getLiveDebounce($context)] : null,
+        ];
+    }
+
+    /** @param string | Expression<string> | Closure(mixed ...): string | null $value */
+    protected function evaluateText(string | Expression | Closure | null $value, Context $context, string $name): ?string
+    {
+        $text = $context->prop($name, $value, $this);
+
+        return $text === '' ? null : $text;
+    }
+}

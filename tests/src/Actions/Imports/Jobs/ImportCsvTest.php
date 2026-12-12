@@ -96,6 +96,7 @@ it('accounts for mixed rows and preserves only permitted original values in the 
         [...$expectedData[1], 'error' => 'Rejected by importer.'],
         [...$expectedData[2], 'error' => 'System error, please contact support.'],
     ]));
+
     if ($masked) {
         expect($csv->toString())->not->toContain('Credential', 'secret-');
     }
@@ -110,7 +111,7 @@ it('rolls back rows and counters on a persistence exception before retrying the 
         ['title' => 'Last', 'content' => 'secret-last'],
     ], ['title' => 'title', 'content' => 'content'], ['mask' => true]));
     $event = 'eloquent.creating: ' . FailedImportRow::class;
-    Event::listen($event, static fn () => throw new RuntimeException('Failed row storage unavailable.'));
+    Event::listen($event, static fn (): never => throw new RuntimeException('Failed row storage unavailable.'));
 
     try {
         expect(fn () => unserialize($payload)->handle())->toThrow(RuntimeException::class, 'Failed row storage unavailable.');
@@ -153,6 +154,7 @@ class AccountingPostImporter extends Importer
         if ($this->data['title'] === 'Rejected') {
             throw new RowImportFailedException('Rejected by importer.');
         }
+
         if ($this->data['title'] === 'Broken') {
             throw new RuntimeException('Internal failure: ' . $this->data['content']);
         }

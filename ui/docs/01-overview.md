@@ -4,18 +4,16 @@ title: Overview
 
 ## Introduction
 
-Filament UI is the frontend that Filament for Rust and Filament for Go share: the React components that render panels, pages, schemas and forms, their CSS, and the props the backends send them. It's the `@filament-hq/ui` package, which ships as TypeScript source inside the `filament-rust` crate and the `filament-go` module, so the frontend matches the backend version your app uses.
+Filament UI provides the React components and styles for Filament for Laravel PHP, Laravel Rust and Laravel Go. You can use it to build [custom components and fields](custom-components), [ship component packages](custom-components#shipping-components-in-a-package), and [style panels](themes).
 
-These pages are for writing the React half of [custom components and fields](custom-components), shipping them in a [package](custom-components#shipping-components-in-a-package), [styling panels](themes), and understanding [what the backend sends](pages-and-schemas). To set up an app, visit the installation guide for [Rust](../../rust/docs/01-introduction/02-installation.md) or [Go](../../go/docs/01-introduction/02-installation.md).
+To set up an app, follow the [Laravel PHP](../../laravel-php/docs/01-introduction/02-installation.md), [Laravel Rust](../../laravel-rust/docs/01-introduction/02-installation.md) or [Laravel Go](../../laravel-go/docs/01-introduction/02-installation.md) guide.
 
-## What the package contains
+> [!WARNING]
+> These implementations are unreleased and experimental, with no compatibility or production-readiness guarantees.
 
-The package has two parts:
+## Importing components and styles
 
-- `core/` holds framework-free code and CSS: the [props contract](pages-and-schemas) in `contract.ts`, the default theme in `theme.css`, and each component's CSS.
-- `react/` holds the React components built on it, which use [UI SDK](https://www.npmjs.com/package/@ui-sdk/react) underneath.
-
-Apps import it through these entry points:
+The `@filament-hq/ui` package provides these entry points:
 
 | Import | Contents |
 | --- | --- |
@@ -24,35 +22,40 @@ Apps import it through these entry points:
 | `@filament-hq/ui/theme.css` | The default panel theme: base styles and every component's CSS |
 | `@filament-hq/ui/components.css` | Every component's CSS, without base styles, for your app's own pages |
 
-`react/` imports no CSS. Panel pages load their [theme](themes) instead.
+The React entry points import no CSS. Panel pages load their [theme](themes) instead.
 
-## The Vite plugin
+## Configuring the Vite plugin
 
-The `@filament-hq/ui-vite-plugin` package copies `@filament-hq/ui` into `node_modules/@filament-hq/ui`. By default, it looks for a `ui` directory inside the crate or module your app depends on. Its `filament-ui` command does this in your app's `postinstall` script, since `npm install` removes the previous copy, and the Vite plugin does it again on each Vite dev or build run:
+The `@filament-hq/ui-vite-plugin` package copies `@filament-hq/ui` into `node_modules/@filament-hq/ui`. By default, it looks for a `ui` directory inside the Rust crate or Go module your app depends on. Composer package discovery is not implemented; Laravel PHP apps pass an explicit [`path`](#copying-from-another-directory). Its `filament-ui` command does this in your app's `postinstall` script, since `npm install` removes the previous copy, and the Vite plugin does it again on each Vite dev or build run:
 
 ```ts
 import filament from '@filament-hq/ui-vite-plugin'
+import { defineConfig } from 'vite'
 
 export default defineConfig({
     plugins: [filament()],
 })
 ```
 
-The plugin also adds the default theme to the build's inputs. It only replaces a directory in `node_modules` that it copied itself, which it marks with a `.filament-ui` file, so a package whose name clashes with an installed dependency fails instead of replacing it.
+The plugin compiles Filament's CSS and includes the default theme in the build. If your own CSS uses Tailwind, configure its Vite plugin separately. See [controlling the cascade](themes#controlling-the-cascade) when combining the stylesheets.
+
+The plugin only replaces directories it previously copied. A package whose name clashes with an installed dependency causes an error instead of replacing that dependency.
 
 > [!WARNING]
 > Releases of the crate and module don't include the `ui` directory yet, so pass [`path`](#copying-from-another-directory) until they do.
 
 ### Checking dependency versions
 
-`@filament-hq/ui` needs particular versions of React, Inertia and UI SDK, which it lists as peer dependencies. Your app installs them, and the plugin fails with the `npm install` command that fixes them when the installed versions don't match.
+`@filament-hq/ui` needs particular versions of React, Inertia, UI SDK and Tailwind CSS, which it lists as peer dependencies. Your app installs them, and the plugin fails with the `npm install` command that fixes them when the installed versions don't match.
 
 ### Copying from another directory
 
 You may copy the `ui` directory from another path, relative to the Vite root, using the `path` option, such as a checkout of the Filament repository:
 
 ```ts
-filament({ path: '../../ui' })
+import filament from '@filament-hq/ui-vite-plugin'
+
+filament({ path: '../filament/ui' })
 ```
 
 Pass the same path to the `filament-ui` command:
@@ -60,16 +63,18 @@ Pass the same path to the `filament-ui` command:
 ```json
 {
     "scripts": {
-        "postinstall": "filament-ui --path ../../ui"
+        "postinstall": "filament-ui --path ../filament/ui"
     }
 }
 ```
 
 ### Copying Filament packages
 
-A Filament package, such as a crate or module with a custom field, ships its React components in a `ui` directory of its own. You may copy each package's `ui` into `node_modules` using the `packages` option. List each package by its Rust crate's name or Go module's path, or pass `{ path }` to a `ui` directory relative to the Vite root:
+A Filament package, such as a Composer package, Rust crate or Go module with a custom field, ships its React components in a `ui` directory of its own. You may copy each package's `ui` into `node_modules` using the `packages` option. List each package by its Rust crate's name or Go module's path, or pass `{ path }` to a `ui` directory relative to the Vite root. Composer packages use `{ path }`:
 
 ```ts
+import filament from '@filament-hq/ui-vite-plugin'
+
 filament({
     packages: ['filament-rating', { path: '../packages/rating/ui' }],
 })

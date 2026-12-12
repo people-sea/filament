@@ -1,0 +1,198 @@
+package filament
+
+import "slices"
+
+// componentSettings are what every component that isn't a field or a form
+// may have, which the page reads to walk, render and address it.
+type componentSettings struct {
+	key                   string
+	statePath             string
+	schema                Prop[*Schema]
+	slots                 []*slot
+	afterUpdated          func(ctx *Context) error
+	hidden                Prop[bool]
+	disabled              Prop[bool]
+	subject               subjectSetting
+	relationship          *relationshipSetting
+	relationshipCondition Prop[bool]
+}
+
+// ComponentBase holds what components share, such as a key, the components
+// inside them and whether they're hidden, and the setters for it. A custom
+// component embeds it with itself as Self, as [Section] does, so the setters
+// return the component and chain with its own. A component that needs none
+// of it, such as one that only shows content, needs only a Node method.
+type ComponentBase[Self any] struct {
+	componentSettings
+
+	self Self
+}
+
+// NewComponentBase returns the base of the component self.
+func NewComponentBase[Self any](self Self) ComponentBase[Self] {
+	return ComponentBase[Self]{self: self, componentSettings: componentSettings{relationshipCondition: fixed(true)}}
+}
+
+// Subject replaces the inherited model and record for this scope. Passing
+// nil explicitly makes it data-only. StatePath never selects a record.
+func (c *ComponentBase[Self]) Subject(subject *Subject) Self {
+	c.subject = subjectSetting{set: true, value: subject}
+
+	return c.self
+}
+
+// Relationship loads and saves an owned singular relationship at StatePath.
+// Parent is explicit because the native model APIs require its static type.
+// An optional policy adds checks or custom persistence within the form's authorization.
+func (c *ComponentBase[Self]) Relationship[Parent, Related any](name string, policies ...*ModelPersistence[Related]) Self {
+	c.relationship = newRelationship[Parent, Related](name, policies, false)
+
+	return c.self
+}
+
+// RelationshipCondition controls writes of submitted singular relationship data.
+// False skips creation or deletes an existing owned record after authorization.
+// It does not affect loading, visibility, disabled state or validation.
+func (c *ComponentBase[Self]) RelationshipCondition[V bool | func(ctx *Context) (bool, error) | Expression[bool]](condition V) Self {
+	c.relationshipCondition = NewProp[bool](condition)
+
+	return c.self
+}
+
+// Key sets the key that addresses the component on its page, for its
+// methods and for partial renders. Keys nest: a component's absolute key is
+// the keys of the keyed components around it, such as a form or a section
+// with a key, each followed by a `.`, and then its own, such as
+// `settings.preview`. Components without a key, such as most sections, add
+// nothing to the keys inside them. The frontend receives the absolute key
+// with the component's node.
+func (c *ComponentBase[Self]) Key(key string) Self {
+	c.key = key
+
+	return c.self
+}
+
+// StatePath nests the state of the fields inside the component under path,
+// so a `city` field inside a component with StatePath("address") has the
+// state path `address.city`. State paths nest like keys, but start again at
+// each form, which holds its fields' state.
+func (c *ComponentBase[Self]) StatePath(path string) Self {
+	c.statePath = path
+
+	return c.self
+}
+
+// Schema sets the components inside the component: a slice, a [Schema], or
+// a callback returning either that works them out from ctx when the form
+// renders, submits or runs
+// a method, such as different fields for each type of account. Make the
+// fields it reads Live to show the change at once. A field that appears
+// starts with its default, and one that disappears leaves the form's state,
+// validation and submission. A callback's components' keys can't be checked
+// when the app starts, so two with the same key fail the request instead.
+// The values it reads come from the browser, so a user can make any of its
+// branches appear, submit the values of its fields and call their methods.
+// Decide what the user may change from the request, such as their
+// permissions, never from the form's state alone.
+func (c *ComponentBase[Self]) Schema[V []Component | *Schema | func(ctx *Context) ([]Component, error) | func(ctx *Context) (*Schema, error)](schema V) Self {
+	c.schema = schemaSetting(schema)
+
+	return c.self
+}
+
+// Slot replaces a named child schema, with the same inputs as Schema.
+// The name namespaces child keys and state paths. Its callback reads the
+// owner's child state scope; child callbacks read the slot's nested scope.
+func (c *ComponentBase[Self]) Slot[V []Component | *Schema | func(ctx *Context) ([]Component, error) | func(ctx *Context) (*Schema, error)](name string, schema V) Self {
+	if name == "" || !slotLetter(name[0]) {
+		panic("filament: invalid slot name")
+	}
+	for index := range len(name) {
+		character := name[index]
+		if !slotLetter(character) && (character < '0' || character > '9') && character != '_' && character != '-' {
+			panic("filament: invalid slot name")
+		}
+	}
+	child := &slot{name: name}
+	child.ComponentBase = NewComponentBase(child)
+	child.Key(name).StatePath(name).Schema(schema)
+	if index := slices.IndexFunc(c.slots, func(existing *slot) bool { return existing.name == name }); index >= 0 {
+		c.slots[index] = child
+	} else {
+		c.slots = append(c.slots, child)
+	}
+
+	return c.self
+}
+
+func slotLetter(character byte) bool {
+	return character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z'
+}
+
+type slot struct {
+	ComponentBase[*slot]
+	name string
+}
+
+func (s *slot) Node() Node {
+	return Node{Type: "slot", Props: map[string]any{"slot": s.name}}
+}
+
+// AfterStateUpdated runs hook after a field inside the component changes,
+// once that field's own hooks ran. It runs once in a request, however many
+// fields inside the component changed, after their own hooks and before
+// those of the components around it. It reads and sets values relative to
+// the component, with ctx.Get and ctx.Set, and its ctx.Old is nil.
+func (c *ComponentBase[Self]) AfterStateUpdated(hook func(ctx *Context) error) Self {
+	c.afterUpdated = hook
+
+	return c.self
+}
+
+// Hidden sets whether the component and everything inside it are hidden: a
+// bool, a callback that works it out from ctx each time the form renders,
+// submits or runs a method, or an [Expression] that the browser follows as the
+// user changes the form, such as State("has_company").IsTrue().Not().
+// Hidden components don't render, their fields aren't validated or
+// submitted, and their methods can't be called. They keep their place, so
+// they show there again.
+func (c *ComponentBase[Self]) Hidden[V bool | func(ctx *Context) (bool, error) | Expression[bool]](hidden V) Self {
+	c.hidden = NewProp[bool](hidden)
+
+	return c.self
+}
+
+// Visible sets whether the component shows, the opposite of Hidden.
+func (c *ComponentBase[Self]) Visible[V bool | func(ctx *Context) (bool, error) | Expression[bool]](visible V) Self {
+	c.hidden = not(NewProp[bool](visible))
+
+	return c.self
+}
+
+// Disabled sets whether every field inside the component, and its writing
+// methods and theirs, are disabled, and takes what Hidden takes. The form's
+// state comes from the browser, so decide from the request, such as the
+// user's permissions, when it protects values.
+func (c *ComponentBase[Self]) Disabled[V bool | func(ctx *Context) (bool, error) | Expression[bool]](disabled V) Self {
+	c.disabled = NewProp[bool](disabled)
+
+	return c.self
+}
+
+func (c *ComponentBase[Self]) componentBase() *componentSettings { return &c.componentSettings }
+
+// baseComponent is a component that embeds a [ComponentBase].
+type baseComponent interface {
+	Component
+	componentBase() *componentSettings
+}
+
+// settingsOf returns the shared settings of a component that embeds a
+// [ComponentBase], or nil.
+func settingsOf(component Component) *componentSettings {
+	if component, ok := component.(baseComponent); ok {
+		return component.componentBase()
+	}
+
+	return nil
+}

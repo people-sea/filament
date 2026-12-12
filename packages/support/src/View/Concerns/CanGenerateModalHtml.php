@@ -96,7 +96,7 @@ trait CanGenerateModalHtml
         $hasFooter = (! is_slot_empty($footer)) || (is_array($footerActions) ? count($footerActions) : (! is_slot_empty($footerActions)));
         $hasHeading = filled($heading);
         $iconHtml = ($icon || $iconAlias) ? generate_icon_html($icon, $iconAlias, size: IconSize::Large) : null;
-        $hasIcon = $iconHtml !== null;
+        $hasIcon = $iconHtml instanceof Htmlable;
         $headingId = filled($id) ? "{$id}.heading" : null;
         $descriptionId = ($hasDescription && $hasHeading && (! $header) && filled($id)) ? "{$id}.description" : null;
         $alignment = is_string($alignment) ? (filled($alignment) ? (Alignment::tryFrom($alignment) ?? $alignment) : null) : $alignment;
@@ -123,7 +123,8 @@ trait CanGenerateModalHtml
         $windowTag = filled($wireSubmitHandler) ? 'form' : 'div';
 
         ob_start();
-        if ($trigger) { ?>
+
+        if ($trigger instanceof ComponentSlot) { ?>
             <div <?php if ((! $id) && (! $trigger->attributes->get('disabled'))) { ?> x-data="filamentModalTrigger" <?php } ?>><div
                 <?php if (! $trigger->attributes->get('disabled')) { ?>
                     <?php if ($id) { ?> x-on:click="$dispatch(<?= e(Js::from($openEventName)) ?>, { id: <?= e(Js::from($id)) ?> })"
@@ -132,6 +133,7 @@ trait CanGenerateModalHtml
                 <?= $trigger->attributes->except(['disabled'])->class(['fi-modal-trigger']) ?>
             ><?= e($trigger) ?></div>
         <?php }
+
         if (filled($teleport)) {
             echo "<template x-teleport=\"{$teleport}\">";
         } ?>
@@ -251,7 +253,8 @@ trait CanGenerateModalHtml
         if (filled($teleport)) {
             echo '</template>';
         }
-        if ($trigger) {
+
+        if ($trigger instanceof ComponentSlot) {
             echo '</div>';
         }
 

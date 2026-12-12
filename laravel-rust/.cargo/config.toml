@@ -1,0 +1,3 @@
+# Shares the checkout-local `laravel-rust/target` between the package and the demo.
+[build]
+target-dir = "target"

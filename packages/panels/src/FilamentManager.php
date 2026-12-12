@@ -616,7 +616,7 @@ class FilamentManager
             $tenant = $user->getDefaultTenant($panel);
         }
 
-        if (! $tenant) {
+        if (! $tenant instanceof Model) {
             $tenant = Arr::first($this->getUserTenants($user));
         }
 
@@ -863,7 +863,7 @@ class FilamentManager
 
     public function isGlobalSearchEnabled(): bool
     {
-        if ($this->getGlobalSearchProvider() === null) {
+        if (! $this->getGlobalSearchProvider() instanceof GlobalSearchProvider) {
             return false;
         }
 
@@ -929,7 +929,7 @@ class FilamentManager
     {
         $this->tenant = $tenant;
 
-        if ($tenant && (! $isQuiet)) {
+        if ($tenant instanceof Model && (! $isQuiet)) {
             event(new TenantSet($tenant, $this->auth()->user()));
         }
     }
@@ -1019,7 +1019,7 @@ class FilamentManager
         }
 
         if (app()->runningInConsole()) {
-            throw new LogicException('The current domain is not set, but multiple domains are registered for the panel. Please use [Filament::setCurrentDomain(\'example.com\')] to set the current domain to ensure that panel URLs are generated correctly.');
+            throw new LogicException("The current domain is not set, but multiple domains are registered for the panel. Please use [Filament::setCurrentDomain('example.com')] to set the current domain to ensure that panel URLs are generated correctly.");
         }
 
         return request()->getHost();

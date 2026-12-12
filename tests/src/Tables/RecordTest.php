@@ -138,12 +138,12 @@ it('preserves related model key casts in selected records with `allowDuplicates(
     $department = Department::factory()->create();
     $ticket->departments()->attach($department, ['quantity' => 3]);
     $pivotKey = DB::table('department_ticket')->value('id');
-    $relationship = $ticket->departments()->withPivot('id')->using(get_class(new class extends Pivot
+    $relationship = $ticket->departments()->withPivot('id')->using((new class extends Pivot
     {
         public $incrementing = true;
 
         protected $casts = ['quantity' => 'string'];
-    }));
+    })::class);
     $relationship->getRelated()->mergeCasts(['id' => 'string']);
 
     Table::configureUsing(
@@ -180,7 +180,7 @@ describe('record link attributes', function (): void {
 
     it('can evaluate `extraRecordLinkAttributes()` with a `Closure`', function (): void {
         $table = livewire(PostsTable::class)->instance()->getTable();
-        $table->extraRecordLinkAttributes(fn ($record) => [
+        $table->extraRecordLinkAttributes(fn ($record): array => [
             'data-id' => (string) $record->getKey(),
         ]);
 
@@ -350,7 +350,7 @@ describe('reordering', function (): void {
 
                 $query = new class(Post::query()->getQuery(), $component) extends Builder
                 {
-                    public function __construct(QueryBuilder $query, private PostsReorderableTable $component)
+                    public function __construct(QueryBuilder $query, private readonly PostsReorderableTable $component)
                     {
                         parent::__construct($query);
                     }
@@ -364,7 +364,7 @@ describe('reordering', function (): void {
 
                     public function reorderRecords(string $keyColumn, string $orderColumn, array $orderedKeys): void
                     {
-                        $this->component->reordered = compact('keyColumn', 'orderColumn', 'orderedKeys');
+                        $this->component->reordered = ['keyColumn' => $keyColumn, 'orderColumn' => $orderColumn, 'orderedKeys' => $orderedKeys];
                         $this->component->matchingKeys = $this->pluck($keyColumn)->all();
                     }
                 };
@@ -527,7 +527,7 @@ describe('reordering', function (): void {
             ->and(DB::table('department_ticket')->where('ticket_id', $ticket->getKey())->where('department_id', $admittedDepartment->getKey())->value('sort'))->toEqual(1);
     })->with(['modifyQueryUsing', 'global scope']);
 
-    it('does not reorder another parent\'s pivot records', function (): void {
+    it("does not reorder another parent's pivot records", function (): void {
         $departments = Department::factory()->count(3)->create();
 
         $ticket = Ticket::factory()->create();

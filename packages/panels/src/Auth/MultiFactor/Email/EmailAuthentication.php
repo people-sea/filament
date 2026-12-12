@@ -138,7 +138,7 @@ class EmailAuthentication implements HasBeforeChallengeHook, MultiFactorAuthenti
 
     public function generateCode(): string
     {
-        if ($this->generateCodeUsing) {
+        if ($this->generateCodeUsing instanceof Closure) {
             return ($this->generateCodeUsing)();
         }
 

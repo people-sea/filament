@@ -4,7 +4,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "teams",
                     "method": "afterStateUpdated",
@@ -39,7 +39,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "teams",
                     "method": "submit",
@@ -69,7 +69,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "teams",
                     "method": "submit",
@@ -108,6 +108,10 @@
                                 "type": "text",
                                 "key": "teams.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "teams.0.members.0.copy: null, teams.0.members.0.who: \"ada\", teams.0.members.1.copy: null, teams.0.members.1.who: \"bob\", teams.0.name: \"A\", teams.1.members: [], teams.1.name: \"B\""
                                 }
                             }

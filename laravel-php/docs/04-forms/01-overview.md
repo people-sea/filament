@@ -1,0 +1,241 @@
+---
+title: Overview
+---
+
+## Introduction
+
+A form fills fields, validates their values and passes a nested array to your submit handler. Add it to a page's schema:
+
+```php
+use App\Models\User;
+use Filament\Forms\Components\Form;
+use Filament\Forms\Components\TextInput;
+use Filament\Page;
+use Illuminate\Container\Attributes\CurrentUser;
+
+Page::make('settings')
+    ->schema([
+        Form::make('settings')
+            ->fillUsing(static fn (#[CurrentUser] User $user): array => [
+                'name' => $user->name,
+                'email' => $user->email,
+            ])
+            ->schema([
+                TextInput::make('name')
+                    ->required(),
+                TextInput::make('email')
+                    ->email()
+                    ->required(),
+            ])
+            ->submitUsing(static function (#[CurrentUser] User $user, array $data): void {
+                $user->name = $data['name'];
+                $user->email = $data['email'];
+                $user->saveOrFail();
+            }),
+    ]);
+```
+
+Protect this page's panel with authentication middleware. Your application must authorize changes and choose which attributes to write. Form state and method arguments come from the browser; validation does not establish permission. Filament uses the panel's native Laravel `web` and application middleware for GET and POST routes, including sessions and CSRF protection.
+
+You can use [text inputs](02-text-input.md), [selects](03-select.md) and nested [repeaters](04-repeater.md) in forms. Forms do not save data unless you configure [Eloquent persistence](07-persistence.md) or write through your submit handler.
+
+## Filling a form
+
+`fillUsing()` returns an array, nested by state path, or `null`. Its callback may request a `Context`, the native Laravel `Request`, or other [injected arguments](#field-callbacks). It runs when the form initially renders, when protected values are needed and after a successful submission. Each request reloads the authorized values rather than trusting a browser copy.
+
+<DynamicSetting language="php" methods="fillUsing()" expressions="none" />
+
+Fields missing from the fill use `default()`. An explicit `null` replaces the default and stays `null`. Text inputs convert filled numbers and booleans to text. A field newly added by a dynamic section uses its default too.
+
+## Submitting a form
+
+`submitUsing()` makes the form's validated array available as `$data`, nested by state path. You may request it alongside contextual arguments in any order. Filament does not hydrate an object or model automatically. Map the data to your application's types explicitly when you need them.
+
+<DynamicSetting language="php" methods="submitUsing()" expressions="none" />
+
+The form runs pending hooks, validates fields and calls your handler. An empty text input submits `null`. Unknown browser state paths are excluded. After success, the form reloads from `fillUsing()`; without a fill, it returns to its defaults. Use `submitActionLabel('Save settings')` to change the button's label.
+
+<DynamicSetting language="php" methods="submitActionLabel()" expressions="server" />
+
+The submit label reads the form's initial state when the page renders.
+
+Throw Laravel's `ValidationException` from the handler to return field errors without reloading the form:
+
+```php
+use Filament\Forms\Components\Form;
+use Filament\Forms\Components\TextInput;
+use Illuminate\Validation\ValidationException;
+
+Form::make('settings')
+    ->schema([TextInput::make('name')])
+    ->submitUsing(static function (array $data): void {
+        if ($data['name'] === 'admin') {
+            throw ValidationException::withMessages(['name' => 'This name is reserved.']);
+        }
+
+        // Save the allowed values...
+    });
+```
+
+Other exceptions retain Laravel's normal handling, such as `abort(409)` for a conflict.
+
+## Configuring fields
+
+`label()` replaces the label inferred from the field's name. `helperText()` adds text below the field. `required()` adds native Laravel required validation. The last call replaces the previous setting. Boolean setters default to `true`, and accept `false` to undo them.
+
+<DynamicSetting language="php" methods="label() helperText() required()" expressions="browser" />
+
+## Nesting state paths
+
+A layout's `statePath()` nests the values inside it. A section with `statePath('address')` and `TextInput::make('city')` submits `['address' => ['city' => 'York']]` and reports errors at `address.city`. State paths and component keys are independent: `key('billing')` addresses a section for methods and partial renders, without nesting its values. Each form starts a fresh state boundary.
+
+Fields use their constructor names as state paths. Fields and forms reject a nonempty `statePath()` with a `LogicException`; use a section to nest values inside a form instead.
+
+## Adding validation rules
+
+Use `rules()` to add Laravel rules alongside a field's built-in constraints. Pass an array of rule strings, rule objects or Laravel validation closures, or a callback returning that array:
+
+```php
+use Filament\Forms\Components\TextInput;
+use Illuminate\Validation\Rule;
+
+TextInput::make('role')
+    ->required()
+    ->rules([Rule::in(['editor', 'reviewer'])])
+    ->validationMessages(['in' => 'Choose an editor or reviewer role.'])
+    ->validationAttribute('team role');
+```
+
+`validationMessages()` accepts an array keyed by Laravel rule name and `validationAttribute()` overrides the attribute name in validation messages without changing the visible label. Passing `null` to `validationAttribute()` restores the inferred attribute. Calling `rules()` or `validationMessages()` again replaces the previous custom configuration; built-in constraints remain.
+
+<DynamicSetting language="php" methods="rules() validationMessages() validationAttribute()" expressions="none" />
+
+Cross-field rules such as `same:email` and `required_if:plan,team` name other fields relative to the field's container, as `Get` does: the [repeater](04-repeater.md) item the field is in, a section with a `statePath()`, or otherwise the form. Inside a repeater item, `same:email` compares with that item's `email`, not a form-level `email`:
+
+```php
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\TextInput;
+
+Repeater::make('members')
+    ->schema([
+        TextInput::make('email'),
+        TextInput::make('confirm_email')
+            ->rules(['same:email'])
+            ->validationMessages(['same' => 'The emails must match.']),
+    ]);
+```
+
+Rule names can't reach a field outside the container, such as with `../` or a leading `/`. Read it with `Get` in a `rules()` callback instead, for example `static fn (Get $get): array => $get('../plan') === 'team' ? ['required'] : []`. Errors still appear under the field's full state path. Within the container, a nested repeater's value is an array keyed by item key, not a list.
+
+Rules see declared fields before submission transforms, including fields marked `submitted(false)`. Server-hidden and disabled fields contribute their protected server values, but do not run their own validation. Expression-hidden fields retain browser values. Undeclared browser fields and other forms' values are unavailable.
+
+Laravel exclusion rules run first, so they can omit even a required field. Required and field-type checks run next, followed by your remaining custom rules in array order and the field's other built-in constraints. Exclusion rules omit a field from the submit handler and skip its submission transform. They do not remove it from the rendered form. Validation stops after the first failed rule on each field; errors prevent every submission transform and the submit handler from running. A Laravel validation closure belongs inside the rules array; a top-level `rules()` callback configures the rules and uses Filament's argument injection.
+
+Scope database rules such as `Rule::exists()` and `Rule::unique()` to records the current user may access. Validation does not authorize a write, and form state is untrusted until validated.
+
+### Skipping validation of a field that isn't submitted
+
+A field with `submitted(false)` still validates. Pass `false` to `validated()` to skip all its validation, built-in constraints and `rules()` alike:
+
+```php
+use Filament\Forms\Components\TextInput;
+
+TextInput::make('token')
+    ->submitted(false)
+    ->validated(false)
+    ->rules(['min:10']);
+```
+
+<DynamicSetting language="php" methods="validated()" expressions="server" />
+
+It has no effect on a field that is submitted, which always validates. Hidden and disabled fields that don't opt in to submitting never validate, so they don't need it. A repeater that skips validation skips the fields inside its items too.
+
+## Disabling and hiding fields
+
+`disabled()` prevents edits and `hidden()` removes a field's props and value from the browser when given a fixed boolean or a callback. The same settings on a section apply to its children. `visible()` is the opposite of `hidden()`.
+
+<DynamicSetting language="php" methods="disabled() hidden() visible()" expressions="browser" />
+
+Server-hidden and disabled fields keep their server-filled value, or default, rather than forged browser input. Expression-hidden fields retain browser values and still send their props and content. Hidden and disabled fields' hooks do not run, and they are not validated or submitted by default. Opt into submitting them with `submittedWhenHidden()` or `submittedWhenDisabled()`; a field that is both needs both. Opted-in expression-hidden values validate, while server-protected values do not. If an editable field shares a protected field's state path, that path instead holds browser input and is validated.
+
+<DynamicSetting language="php" methods="submittedWhenHidden() submittedWhenDisabled()" expressions="server" />
+
+Schema and setting callbacks, including defaults and options, may run more than once per request while Filament decides which fields are protected. They may temporarily read browser input for server-hidden or disabled fields. Filament discards provisional output and restores protected values before running hooks, methods, persistence or submit handlers. Keep these callbacks free of side effects: Filament cannot undo side effects they perform. Base access decisions on authorized subjects and request-based authorization checks, never on form state alone.
+
+Keep protection callbacks consistent when a protected value resets to its server value. For example, disabling a status field only when its own value is `approved` can alternate between accepting that value and resetting it. Incoming browser state whose protected values do not settle within 32 passes fails with a `422` error on `state`. A cycle introduced by a hook or writing method remains a server error. Avoid these cycles by reading an independent controlling field or authorized server state instead.
+
+## Changing filled values
+
+Use a field's `fillUsing()` to transform its loaded value or default before the field converts it into its working representation. Return the transformed value:
+
+```php
+use Filament\Forms\Components\TextInput;
+
+TextInput::make('support_email')
+    ->email()
+    ->fillUsing(static fn (?string $value): string => strtolower(trim($value ?? '')));
+```
+
+<DynamicSetting language="php" methods="fillUsing()" expressions="none" />
+
+The callback receives the raw loaded value or default as `$value`, including an explicit `null`. It does not run on browser edits, hook-written values or a hook's old value. A newly introduced field uses it when its default fills in. Keep it free of side effects: protected values and successful submissions can reload the form. Calling it again replaces the previous callback.
+
+Fields fill in schema order. A callback reading a sibling sees its transformed value if that sibling has already filled, otherwise its raw loaded value or no value if it has no loaded value. Place dependencies earlier in the schema, or normalize shared source data in the form's `fillUsing()`.
+
+## Changing submitted values
+
+`submitted(false)` excludes a field from the handler's array while still validating it, unless it also has [`validated(false)`](#skipping-validation-of-a-field-that-isnt-submitted). A field's `submitUsing()` transforms its value only after every field validates, for example to hash a password:
+
+```php
+use Filament\Forms\Components\TextInput;
+use Illuminate\Support\Facades\Hash;
+
+TextInput::make('password')
+    ->password()
+    ->required()
+    ->submitUsing(static fn (string $value): string => Hash::make($value));
+```
+
+<DynamicSetting language="php" methods="submitted()" expressions="server" />
+
+<DynamicSetting language="php" methods="submitUsing()" expressions="none" />
+
+Field submission callbacks return the transformed value; they do not save independently or run for omitted fields. The form's `submitUsing()` receives the resulting `$data` array and handles the operation. Calling either callback setter again replaces its previous callback.
+
+## Field callbacks
+
+Callbacks request only the arguments they need, in any order. Filament resolves reserved parameter names first, then native Laravel contextual attributes such as `#[CurrentUser]` and `#[Config]`, then contextual objects by a single class type or application services through Laravel's container. Parameters with defaults may be omitted; an unresolved required parameter fails clearly. Use `#[CurrentUser]` to inject the authenticated user. A [subject's type](06-subjects.md) injects that object; other application types use container resolution and do not identify a subject. The reserved names `$subjectType`, `$subject` and `$parentSubject` expose the type, object and immediate parent explicitly.
+
+- `Context $context` or `$context` provides the scoped context.
+- `Get $get` and `Set $set`, from `Filament\Forms`, or the names `$get` and `$set`, provide invokable relative-state utilities.
+- `Request $request` or `$request` provides the native Laravel request.
+- A component class type or `$component` provides the current component instance.
+- `State $state`, from `Filament\Forms`, or `$state` provides the whole form-state object. `$value` provides the current field's value; outside field callbacks it is unavailable.
+- `$old` provides the previous field value in a change hook, or `null` when none is available. `$data` is available to form submit handlers; `$arguments` is available to registered method callbacks. Browser argument keys never override contextual injections.
+
+```php
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Get;
+use Filament\Forms\Set;
+use Illuminate\Support\Str;
+
+TextInput::make('title')
+    ->live(onBlur: true)
+    ->afterStateUpdated(static function (Set $set, mixed $value): void {
+        $set('slug', Str::slug(is_string($value) ? $value : ''));
+    })
+    ->helperText(static fn (Get $get): string => 'Address: ' . $get('slug'));
+```
+
+The sibling `slug` field must exist in the same form. In a field's `fillUsing()`, `$value` is the raw loaded value or default. In its `submitUsing()`, it is the converted submitted value; in other field callbacks it is the current browser representation. You may keep using `Context` directly:
+
+- `$context->request` is the native Laravel request.
+- `$context->get()`, `getString()` and `set()` address values relative to the component's container. Each leading `../` leaves one state-path level; a leading `/` starts at the form. `getString()` returns an empty string for non-text values.
+- `$context->state->get()`, `set()` and `all()` use absolute state paths, with `all()` returning nested values.
+- `$context->old()` reads the prior value in a field hook. It is `null` for container hooks.
+
+Settings and reading methods receive isolated state copies. Only hooks and writing methods change the form's working state. Callbacks can run several times per request, so keep settings free of side effects. Keep writes, emails and other lasting effects in your authorized submit handler. [Subjects](06-subjects.md) supply object context without implicit writes; [persistence](07-persistence.md) opts one form into Eloquent loading and saving.
+
+## Converting custom-field values
+
+Custom fields extending `Filament\Forms\Components\Field` can override `toBrowser()` to convert loaded, default and hook-written values to the type their React component holds. Filament also uses it to normalize outgoing browser state and old values. Make this conversion idempotent: a value already in browser representation must remain unchanged when converted again. Put application-specific transformations that should run only while filling in `fillUsing()` instead.

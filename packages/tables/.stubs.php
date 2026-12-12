@@ -3,7 +3,6 @@
 namespace Livewire\Features\SupportTesting {
 
     use Closure;
-    use Illuminate\Database\Eloquent\Model;
     use Illuminate\Support\Collection;
 
     class Testable {

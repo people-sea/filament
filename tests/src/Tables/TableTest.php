@@ -337,6 +337,32 @@ describe('empty state', function (): void {
 
         expect($table->getEmptyStateDescription())->toBe('Create your first post.');
     });
+
+    it('returns a default `getEmptyStateDescription()` when the `create` action is enabled', function (): void {
+        $table = livewire(TableTestComponent::class)->instance()->getTable()
+            ->headerActions([Action::make('create')]);
+
+        expect($table->getEmptyStateDescription())->toBe('Create a post to get started.');
+    });
+
+    it('returns no default `getEmptyStateDescription()` without a `create` action', function (): void {
+        $table = livewire(TableTestComponent::class)->instance()->getTable();
+
+        expect($table->getEmptyStateDescription())->toBeNull();
+    });
+
+    it('returns no default `getEmptyStateDescription()` when the `create` action is hidden or disabled', function (Action $action): void {
+        $table = livewire(TableTestComponent::class)->instance()->getTable()
+            ->headerActions([$action]);
+
+        expect($table->getEmptyStateDescription())->toBeNull();
+    })->with([
+        'hidden' => fn (): Action => Action::make('create')->hidden(),
+        'not visible' => fn (): Action => Action::make('create')->visible(false),
+        'unauthorized' => fn (): Action => Action::make('create')->authorize(false),
+        'disabled' => fn (): Action => Action::make('create')->disabled(),
+        'unauthorized with tooltip' => fn (): Action => Action::make('create')->authorize(false)->authorizationTooltip()->authorizationMessage('You cannot create posts.'),
+    ]);
 });
 
 describe('replaced actions', function (): void {
@@ -707,7 +733,7 @@ describe('sorting', function (): void {
         $databaseConnection = new Connection(null, config: ['driver' => 'custom']);
         $baseQuery = new class($databaseConnection) extends QueryBuilder
         {
-            public function orderBy($column, $direction = 'asc')
+            public function orderBy($column, $direction = 'asc'): self
             {
                 $this->orders[$column] = $direction === 'desc' ? -1 : 1;
 
@@ -1014,6 +1040,7 @@ describe('pagination', function (): void {
     it('respects scoped bounds when selecting the current page with `allowDuplicates()`', function (bool $usesOffset): void {
         $ticket = Ticket::factory()->create();
         $department = Department::factory()->create();
+
         foreach ([3, 5, 7] as $quantity) {
             $ticket->departments()->attach($department, ['quantity' => $quantity]);
         }
@@ -1049,6 +1076,7 @@ describe('pagination', function (): void {
         $department = Department::factory()->create();
         $otherTicket->departments()->attach($department);
         $otherTicket->departments()->attach($department);
+
         foreach ([3, 5, 7] as $quantity) {
             $ticket->departments()->attach($department, ['quantity' => $quantity]);
         }

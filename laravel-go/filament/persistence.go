@@ -1,0 +1,1365 @@
+package filament
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+)
+
+// PersistenceOperation identifies record access checked by a persistence authorizer.
+// Filament emits only the four operations below, not application-defined abilities.
+type PersistenceOperation string
+
+const (
+	// PersistenceOperationRead loads a record into state or callback context.
+	PersistenceOperationRead PersistenceOperation = "read"
+	// PersistenceOperationCreate creates a new record.
+	PersistenceOperationCreate PersistenceOperation = "create"
+	// PersistenceOperationUpdate updates an existing record.
+	PersistenceOperationUpdate PersistenceOperation = "update"
+	// PersistenceOperationDelete removes an owned related record.
+	PersistenceOperationDelete PersistenceOperation = "delete"
+)
+
+// ModelPersistence supplies an opt-in model policy. The schema declares the fields
+// and owned relationships to load and write. Each Form owns its own root.
+type ModelPersistence[T any] struct {
+	resolve       func(*Context) (*T, error)
+	authorize     func(*Context, PersistenceOperation) error
+	attributes    []persistenceAttribute
+	related       []persistedRelation[T]
+	save          func(*Context) (*T, error)
+	afterSave     func(*Context) error
+	schema        []Component
+	loaded        *FormState
+	itemSchemas   [][]Component
+	itemSelectors []any
+	deleting      bool
+	source        *Context
+	collection    bool
+	reconstruct   bool
+	root          bool
+	orderColumn   string
+	position      int
+}
+
+// NewModelPersistence configures a new root record, or an owned related model.
+// Roots require explicit AuthorizeUsing rules. Owned relationships inherit
+// the form's authorization and may add their own checks.
+func NewModelPersistence[T any]() *ModelPersistence[T] {
+	return &ModelPersistence[T]{}
+}
+
+// RecordUsing selects an existing root through an application-scoped lookup.
+// A lookup error or nil result never becomes a request to create a record.
+func (p *ModelPersistence[T]) RecordUsing(resolve func(*Context) (*T, error)) *ModelPersistence[T] {
+	p.resolve = resolve
+
+	return p
+}
+
+// AuthorizeUsing authorizes each operation with its existing Record, if any.
+// For related models, ParentSubject supplies the immediate owner. The callback
+// may run more than once and must not write data.
+func (p *ModelPersistence[T]) AuthorizeUsing(authorize func(*Context, PersistenceOperation) error) *ModelPersistence[T] {
+	p.authorize = authorize
+
+	return p
+}
+
+// Value supplies a server-controlled column value without exposing it in
+// state. It takes a fixed value or func(*Context) (any, error), and replaces
+// a mapped value of the same column, if any.
+// Repeated calls for the same column replace the previous value or callback.
+func (p *ModelPersistence[T]) Value(column string, value any) *ModelPersistence[T] {
+	for index, attribute := range p.attributes {
+		if attribute.path == "" && attribute.column == column {
+			p.attributes = slices.Clone(p.attributes)
+			p.attributes[index].value = value
+
+			return p
+		}
+	}
+	p.attributes = append(p.attributes, persistenceAttribute{column: column, value: value})
+
+	return p
+}
+
+// OrderColumn stores one-based submitted positions for an owned collection.
+// The column must be a non-key integer attribute. An empty string clears it.
+func (p *ModelPersistence[T]) OrderColumn(column string) *ModelPersistence[T] {
+	p.orderColumn = column
+
+	return p
+}
+
+func hasOne[T, R any](path, relationship string, mapping *ModelPersistence[R], condition bool) persistedRelation[T] {
+	return persistedRelation[T]{
+		path: path,
+		check: func() error {
+			if err := ownedRelationship[T, R](relationship, "has_one"); err != nil {
+				return err
+			}
+
+			return mapping.checkChild()
+		},
+		load: func(ctx *Context, parent *T) (any, error) {
+			records, err := model.Related[R](parent, relationship).Limit(1).Get(ctx)
+			if err != nil || len(records) == 0 {
+				return nil, err
+			}
+
+			return mapping.load(mapping.scoped(ctx, &records[0], 0), &records[0])
+		},
+		save: func(ctx *Context, parent *T, value any) error {
+			records, err := model.Related[R](parent, relationship).Limit(1).Get(ctx)
+			if err != nil {
+				return err
+			}
+			var record *R
+			if len(records) > 0 {
+				record = &records[0]
+			}
+			if value == nil || !condition {
+				if record != nil {
+					return mapping.delete(mapping.scoped(ctx, record, 0), record)
+				}
+
+				return nil
+			}
+			values, ok := value.(map[string]any)
+			if !ok {
+				return errors.New("filament: a singular relationship requires an object or nil")
+			}
+			saved, err := mapping.write(mapping.scoped(ctx, record, 0), record, NewFormState(values), func(ctx *Context, record *R) error {
+				return model.CreateRelated(ctx, parent, relationship, record)
+			})
+			if err != nil {
+				return err
+			}
+			_, err = model.Related[R](parent, relationship).Find(ctx, model.Keys([]R{*saved})[0])
+
+			return err
+		},
+		remove: func(ctx *Context, parent *T) error {
+			records, err := model.Related[R](parent, relationship).Limit(1).Get(ctx)
+			if err != nil || len(records) == 0 {
+				return err
+			}
+
+			return mapping.delete(mapping.scoped(ctx, &records[0], 0), &records[0])
+		},
+	}
+}
+
+func hasMany[T, R any](path, relationship string, mapping *ModelPersistence[R]) persistedRelation[T] {
+	return persistedRelation[T]{
+		path: path,
+		check: func() error {
+			if err := ownedRelationship[T, R](relationship, "has_many"); err != nil {
+				return err
+			}
+
+			return mapping.checkChild()
+		},
+		load: func(ctx *Context, parent *T) (any, error) {
+			key, err := model.KeyField(reflect.TypeFor[R]())
+			if err != nil {
+				return nil, err
+			}
+			column := keyColumn[R](key)
+			query := model.Related[R](parent, relationship)
+			if mapping.orderColumn != "" {
+				query = query.OrderBy(mapping.orderColumn)
+			}
+			records, err := query.OrderBy(column).Get(ctx)
+			if err != nil {
+				return nil, err
+			}
+			values := make([]any, 0, len(records))
+			for index := range records {
+				attributes, err := mapping.load(mapping.scoped(ctx, &records[index], index), &records[index])
+				if err != nil {
+					return nil, err
+				}
+				attributes["_record"] = model.Keys(records[index : index+1])[0]
+				values = append(values, attributes)
+			}
+
+			return values, nil
+		},
+		save: func(ctx *Context, parent *T, value any) error {
+			items, ok := value.([]any)
+			if !ok {
+				return errors.New("filament: a collection relationship requires a list")
+			}
+			retained := map[string]bool{}
+			consumed := map[int]bool{}
+			for index, item := range items {
+				values, ok := item.(map[string]any)
+				if !ok {
+					return errors.New("filament: a related item requires an object")
+				}
+				values = maps.Clone(values)
+				selected := values["_record"]
+				delete(values, "_record")
+				var record *R
+				if selected != nil {
+					selector, err := persistenceSelector[R](selected)
+					if err != nil {
+						return err
+					}
+					found, err := model.Related[R](parent, relationship).Find(ctx, selector)
+					if err != nil {
+						return err
+					}
+					key := persistenceKey(&found)
+					if retained[key] {
+						return invalidArguments("_record", "A record may only appear once.")
+					}
+					retained[key] = true
+					record = &found
+				}
+				local := *mapping
+				local.position = index + 1
+				if local.itemSchemas != nil {
+					matched := -1
+					for sourceIndex, selector := range local.itemSelectors {
+						if !consumed[sourceIndex] && ((selected == nil && selector == nil) || (selected != nil && selector != nil && fmt.Sprint(selected) == fmt.Sprint(selector))) {
+							matched = sourceIndex
+							break
+						}
+					}
+					if matched >= 0 {
+						consumed[matched] = true
+						local.schema = local.itemSchemas[matched]
+					} else {
+						local.reconstruct = true
+					}
+				}
+				saved, err := local.write(local.scoped(ctx, record, index), record, NewFormState(values), func(ctx *Context, record *R) error {
+					return model.CreateRelated(ctx, parent, relationship, record)
+				})
+				if err != nil {
+					return err
+				}
+				if _, err := model.Related[R](parent, relationship).Find(ctx, model.Keys([]R{*saved})[0]); err != nil {
+					return err
+				}
+				retained[persistenceKey(saved)] = true
+			}
+			records, err := model.Related[R](parent, relationship).Get(ctx)
+			if err != nil {
+				return err
+			}
+			for index := range records {
+				if !retained[persistenceKey(&records[index])] {
+					if err := mapping.delete(mapping.scoped(ctx, &records[index], index), &records[index]); err != nil {
+						return err
+					}
+				}
+			}
+
+			return nil
+		},
+		remove: func(ctx *Context, parent *T) error {
+			records, err := model.Related[R](parent, relationship).Get(ctx)
+			if err != nil {
+				return err
+			}
+			for index := range records {
+				if err := mapping.delete(mapping.scoped(ctx, &records[index], index), &records[index]); err != nil {
+					return err
+				}
+			}
+
+			return nil
+		},
+	}
+}
+
+// SaveUsing replaces this model's native write while retaining authorization,
+// the transaction and related writes. The callback must return the saved
+// model and maintain its owning relationship when creating it.
+func (p *ModelPersistence[T]) SaveUsing[V any](save func(*Context, V) (*T, error)) *ModelPersistence[T] {
+	p.save = func(ctx *Context) (*T, error) {
+		var input V
+		if err := ctx.State.decode(&input); err != nil {
+			return nil, fmt.Errorf("filament: the persistence input doesn't fit its handler: %w", err)
+		}
+
+		return save(ctx, input)
+	}
+
+	return p
+}
+
+// AfterSave runs after a root transaction commits with its saved Record
+// available. Use it for a server-session or edit-route continuation. An error
+// here cannot roll back committed data. Related mappings cannot use this hook.
+func (p *ModelPersistence[T]) AfterSave(callback func(*Context) error) *ModelPersistence[T] {
+	p.afterSave = callback
+
+	return p
+}
+
+func (p *ModelPersistence[T]) form() *persistentForm {
+	configuration := *p
+	p = &configuration
+	p.root = true
+	subject := NewSubject[T]()
+	if p.resolve != nil {
+		subject.ResolveUsing(func(ctx *Context) (*T, error) {
+			record, err := p.resolve(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if record == nil {
+				return nil, errors.New("filament: an existing-record resolver returned nil")
+			}
+			if err := p.authorizeRecord(recordContext(rootPersistenceContext(ctx), record), PersistenceOperationRead); err != nil {
+				return nil, err
+			}
+
+			return record, nil
+		})
+	}
+
+	return &persistentForm{
+		subject: subject,
+		check:   p.check,
+		read: func(ctx *Context) error {
+			record, err := ctx.Subject[T]()
+			if err != nil || record == nil {
+				return err
+			}
+
+			return p.authorizeRecord(recordContext(rootPersistenceContext(ctx), record), PersistenceOperationRead)
+		},
+		save: func(ctx *Context, declared []Component) error {
+			if err := p.check(); err != nil {
+				return err
+			}
+			record, err := ctx.Subject[T]()
+			if err != nil {
+				return err
+			}
+			saved, err := db.TransactionValue(ctx, func(transaction context.Context) (*T, error) {
+				here := *rootPersistenceContext(ctx)
+				here.Context = transaction
+
+				local := *p
+				local.schema = declared
+				saved, err := local.write(&here, record, ctx.State, func(ctx *Context, record *T) error {
+					return model.Create(ctx, record)
+				})
+				if err != nil {
+					return nil, err
+				}
+				if p.afterSave != nil {
+					after := *recordContext(rootPersistenceContext(ctx), saved)
+					if err := db.AfterCommit(transaction, func(committed context.Context) error {
+						after.Context = committed
+						return p.afterSave(&after)
+					}); err != nil {
+						return nil, err
+					}
+				}
+
+				return saved, nil
+			})
+			if err != nil {
+				return err
+			}
+			if err := ctx.ReplaceSubject(saved); err != nil {
+				return err
+			}
+
+			return nil
+		},
+	}
+}
+
+func (p *ModelPersistence[T]) check() error {
+	if p.authorize == nil {
+		return errors.New("filament: persistence requires explicit authorization")
+	}
+	key, err := model.KeyField(reflect.TypeFor[T]())
+	if err != nil {
+		return err
+	}
+	if p.orderColumn != "" {
+		if !p.collection || p.root {
+			return errors.New("filament: an order column requires an owned collection relationship")
+		}
+		field, err := persistenceColumn[T](p.orderColumn)
+		if err != nil {
+			return err
+		}
+		kind := reflect.TypeFor[T]().FieldByIndex(field.Index).Type.Kind()
+		if slices.Equal(field.Index, key.Index) || (kind < reflect.Int || kind > reflect.Uint64) {
+			return errors.New("filament: an order column must be a non-key integer attribute")
+		}
+	}
+	for _, attribute := range p.attributes {
+		field, err := persistenceColumn[T](attribute.column)
+		if err != nil {
+			return err
+		}
+		if slices.Equal(field.Index, key.Index) {
+			return errors.New("filament: a primary key cannot be a writable persistence attribute")
+		}
+	}
+	paths := map[string]bool{}
+	for _, relation := range p.related {
+		if paths[relation.path] {
+			return errors.New("filament: relationship components must have distinct state paths within their persistence scope")
+		}
+		paths[relation.path] = true
+		if err := relation.check(); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (p *ModelPersistence[T]) checkChild() error {
+	if p.resolve != nil || p.afterSave != nil {
+		return errors.New("filament: related persistence cannot configure a root resolver or AfterSave hook")
+	}
+
+	return p.check()
+}
+
+func (p *ModelPersistence[T]) load(parent *Context, record *T) (map[string]any, error) {
+	ctx := recordContext(parent, record)
+	if err := p.authorizeRecord(ctx, PersistenceOperationRead); err != nil {
+		return nil, err
+	}
+	configured, err := p.configured(ctx, record, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return configured.loaded.All(), nil
+}
+
+func (p *ModelPersistence[T]) write(parent *Context, record *T, values *FormState, create func(*Context, *T) error) (*T, error) {
+	ctx := recordContext(newContext(parent, values), record)
+	operation := PersistenceOperationCreate
+	if record != nil {
+		operation = PersistenceOperationUpdate
+	}
+	if err := p.authorizeRecord(ctx, operation); err != nil {
+		return nil, err
+	}
+	if p.root {
+		ctx.Context = context.WithValue(ctx.Context, persistenceBoundaryKey{}, operation)
+	}
+	schemaContext := ctx
+	if p.reconstruct {
+		here := *ctx
+		here.State = copyState(parent.State)
+		for path, value := range values.All() {
+			here.State.Set(join(strings.Join(here.where.container, "."), path), value)
+		}
+		schemaContext = &here
+	}
+	configured, err := p.configured(schemaContext, record, values)
+	if err != nil {
+		return nil, err
+	}
+	p = configured
+	var saved *T
+	if p.save != nil {
+		var err error
+		saved, err = p.save(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if saved == nil {
+			return nil, errors.New("filament: a persistence handler returned nil")
+		}
+	} else {
+		var target T
+		if record != nil {
+			target = *record
+		}
+		updates := db.Values{}
+		// Trusted values run last, so browser input cannot replace them.
+		for _, serverOnly := range []bool{false, true} {
+			for _, attribute := range p.attributes {
+				if (attribute.path == "") != serverOnly {
+					continue
+				}
+				value, present := getPath(values, attribute.path)
+				if serverOnly {
+					value, present = attribute.value, true
+					if callback, ok := value.(func(*Context) (any, error)); ok {
+						var err error
+						value, err = callback(ctx)
+						if err != nil {
+							return nil, err
+						}
+					}
+				}
+				if !present {
+					continue
+				}
+				field, err := persistenceColumn[T](attribute.column)
+				if err != nil {
+					return nil, err
+				}
+				destination := reflect.New(field.Value(reflect.ValueOf(&target).Elem()).Type())
+				if value == nil && destination.Elem().Kind() != reflect.Pointer {
+					return nil, invalidArguments(attribute.path, "The value has an invalid type.")
+				}
+				raw, err := json.Marshal(value)
+				if err != nil {
+					return nil, err
+				}
+				if err := json.Unmarshal(raw, destination.Interface()); err != nil {
+					return nil, invalidArguments(attribute.path, "The value has an invalid type.")
+				}
+				updates[attribute.column] = destination.Elem().Interface()
+				if record == nil {
+					field.Value(reflect.ValueOf(&target).Elem()).Set(destination.Elem())
+				}
+			}
+		}
+		if p.orderColumn != "" && p.position > 0 {
+			field, err := persistenceColumn[T](p.orderColumn)
+			if err != nil {
+				return nil, err
+			}
+			destination := reflect.New(field.Value(reflect.ValueOf(&target).Elem()).Type())
+			if err := json.Unmarshal(fmt.Appendf(nil, "%d", p.position), destination.Interface()); err != nil {
+				return nil, err
+			}
+			updates[p.orderColumn] = destination.Elem().Interface()
+			if record == nil {
+				field.Value(reflect.ValueOf(&target).Elem()).Set(destination.Elem())
+			}
+		}
+		var err error
+		if record == nil {
+			err = create(ctx, &target)
+		} else {
+			err = model.Update(ctx, &target, updates)
+		}
+		if err != nil {
+			return nil, err
+		}
+		saved = &target
+	}
+	if p.save != nil && p.orderColumn != "" && p.position > 0 {
+		if err := model.Update(ctx, saved, db.Values{p.orderColumn: p.position}); err != nil {
+			return nil, err
+		}
+	}
+	authorized := ctx.Context
+	ctx = recordContext(newContext(parent, values), saved)
+	ctx.Context = authorized
+	for _, relation := range p.related {
+		if value, present := getPath(values, relation.path); present {
+			if err := relation.save(ctx, saved, value); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return saved, nil
+}
+
+func (p *ModelPersistence[T]) delete(parent *Context, record *T) error {
+	ctx := recordContext(parent, record)
+	if err := p.authorizeRecord(ctx, PersistenceOperationDelete); err != nil {
+		return err
+	}
+	local := *p
+	local.deleting = true
+	configured, err := local.configured(ctx, record, NewFormState(nil))
+	if err != nil {
+		return err
+	}
+	p = configured
+	for _, relation := range p.related {
+		if err := relation.remove(ctx, record); err != nil {
+			return err
+		}
+	}
+
+	return model.Delete(ctx, record)
+}
+
+func (p *ModelPersistence[T]) authorizeRecord(ctx *Context, operation PersistenceOperation) error {
+	if p.authorize == nil {
+		return errors.New("filament: persistence requires explicit authorization")
+	}
+
+	return p.authorize(ctx, operation)
+}
+
+type persistentForm struct {
+	subject *Subject
+	check   func() error
+	read    func(*Context) error
+	save    func(*Context, []Component) error
+}
+
+type persistenceAttribute struct {
+	path   string
+	column string
+	value  any
+}
+
+type persistedRelation[T any] struct {
+	path   string
+	check  func() error
+	load   func(*Context, *T) (any, error)
+	save   func(*Context, *T, any) error
+	remove func(*Context, *T) error
+}
+
+type relationshipSetting struct {
+	err           error
+	parent        reflect.Type
+	build         func(string, []Component, [][]Component, []any, *Context, bool, bool) any
+	subject       *Subject
+	itemSchemas   [][]Component
+	itemSelectors []any
+	load          func(*Context, []Component) (any, bool, error)
+	source        *Context
+	excluded      bool
+}
+
+func newRelationship[Parent, Related any](name string, policies []*ModelPersistence[Related], collection bool) *relationshipSetting {
+	if len(policies) > 1 || (len(policies) == 1 && policies[0] == nil) {
+		return &relationshipSetting{err: errors.New("filament: Relationship accepts zero or one non-nil persistence policy")}
+	}
+	policy := NewModelPersistence[Related]()
+	if len(policies) == 1 {
+		configuration := *policies[0]
+		policy = &configuration
+	}
+	if policy.authorize == nil {
+		policy.authorize = func(ctx *Context, operation PersistenceOperation) error {
+			// Passive subjects leave read access to the application's resolver.
+			if operation == PersistenceOperationRead {
+				return nil
+			}
+			boundary, _ := ctx.Value(persistenceBoundaryKey{}).(PersistenceOperation)
+			if boundary == PersistenceOperationCreate || boundary == PersistenceOperationUpdate {
+				return nil
+			}
+
+			return errors.New("filament: related persistence requires an authorized form boundary")
+		}
+	}
+	name = db.ColumnName(name)
+	subject := NewSubject[Related]()
+	subject.resolverType = reflect.TypeFor[Related]()
+	subject.resolve = func(ctx *Context) (any, error) {
+		kind := "has_one"
+		if collection {
+			kind = "has_many"
+		}
+		if err := ownedRelationship[Parent, Related](name, kind); err != nil {
+			return nil, err
+		}
+		parent, err := ctx.Subject[Parent]()
+		if err != nil {
+			return nil, err
+		}
+		if parent == nil {
+			return nil, nil
+		}
+		var record Related
+		if collection {
+			selected := ctx.State.Get(join(ctx.where.path, "_record"))
+			if selected == nil {
+				return nil, nil
+			}
+			selector, err := persistenceSelector[Related](selected)
+			if err != nil {
+				return nil, err
+			}
+			record, err = model.Related[Related](parent, name).Find(ctx, selector)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			records, err := model.Related[Related](parent, name).Limit(1).Get(ctx)
+			if err != nil || len(records) == 0 {
+				return nil, err
+			}
+			record = records[0]
+		}
+		if err := policy.authorizeRecord(recordContext(ctx, &record), PersistenceOperationRead); err != nil {
+			return nil, err
+		}
+
+		return &record, nil
+	}
+
+	return &relationshipSetting{
+		parent:  reflect.TypeFor[Parent](),
+		subject: subject,
+		load: func(ctx *Context, schema []Component) (any, bool, error) {
+			parent, err := ctx.Subject[Parent]()
+			if err != nil || parent == nil {
+				return nil, false, err
+			}
+			local := *policy
+			local.schema = schema
+			local.source = ctx
+			local.collection = collection
+			relation := hasMany[Parent]("", name, &local)
+			if err := relation.check(); err != nil {
+				return nil, false, err
+			}
+			value, err := relation.load(ctx, parent)
+
+			return value, true, err
+		},
+		build: func(path string, schema []Component, itemSchemas [][]Component, itemSelectors []any, source *Context, reconstruct, condition bool) any {
+			local := *policy
+			local.schema = schema
+			local.itemSchemas = itemSchemas
+			local.itemSelectors = itemSelectors
+			local.source = source
+			local.collection = collection
+			local.reconstruct = reconstruct
+			if collection {
+				return hasMany[Parent](path, name, &local)
+			}
+
+			return hasOne[Parent](path, name, &local, condition)
+		},
+	}
+}
+
+type persistenceGroup struct {
+	componentSettings
+	source *Context
+}
+
+func (p *persistenceGroup) Node() Node                        { return Node{} }
+func (p *persistenceGroup) componentBase() *componentSettings { return &p.componentSettings }
+
+type persistenceField struct {
+	Field
+	settings fieldSettings
+	schema   *Prop[*Schema]
+	source   *Context
+}
+
+func (p *persistenceField) base() *fieldSettings       { return &p.settings }
+func (p *persistenceField) ItemSchema() *Prop[*Schema] { return p.schema }
+
+func (p *ModelPersistence[T]) scoped(ctx *Context, record *T, index int) *Context {
+	if p.source == nil {
+		return ctx
+	}
+	here := *ctx
+	here.State = copyState(p.source.State)
+	path := p.source.where.path
+	if p.collection {
+		key := strconv.Itoa(index)
+		if p.reconstruct && record == nil {
+			key = "created-" + key
+			if items, ok := p.source.State.Get(path).(Items); ok {
+				for slices.ContainsFunc(items, func(item Item) bool { return item.Key == key }) {
+					key += "-created"
+				}
+			}
+		}
+		if record != nil {
+			if items, ok := p.source.State.Get(path).(Items); ok {
+				key = "record-" + persistenceKey(record)
+				for slices.ContainsFunc(items, func(item Item) bool { return item.Key == key }) {
+					key += "-deleted"
+				}
+				for _, item := range items {
+					if fmt.Sprint(item.Values["_record"]) == persistenceKey(record) {
+						key = item.Key
+						break
+					}
+				}
+			}
+		}
+		here.itemKey, here.itemIndex = key, index
+		path = join(path, key)
+	}
+	here.where.container = persistenceContainer(path)
+	here.where.path = path
+	here.where.tree = p.source.where.tree
+
+	return &here
+}
+
+func persistenceContainer(path string) []string {
+	if path == "" {
+		return nil
+	}
+
+	return strings.Split(path, ".")
+}
+
+func persistenceFieldValue(ctx *Context, field *formField) (any, bool, error) {
+	if field.relationship != nil {
+		var children []Component
+		if setting := field.ItemSchema(); setting != nil {
+			schema, fixed := setting.Value()
+			children = schema.children()
+			if !fixed {
+				children = []Component{&persistenceGroup{componentSettings: componentSettings{schema: *setting}}}
+			}
+		}
+		value, present, err := field.relationship.load(ctx, children)
+		if err != nil || !present {
+			return nil, present, err
+		}
+		value, err = normalize(value)
+
+		return value, true, err
+	}
+	if ctx.subject == nil {
+		return nil, false, nil
+	}
+	record := ctx.subject.instance
+	if replacement, ok := ctx.replacements[ctx.subject]; ok {
+		record = replacement
+	}
+	if record == nil {
+		return nil, false, nil
+	}
+	column := cmp.Or(field.attribute, field.name)
+	for _, attribute := range db.Fields(ctx.SubjectType()) {
+		if attribute.Column == column {
+			value, err := normalize(attribute.Value(reflect.ValueOf(record).Elem()).Interface())
+			return value, true, err
+		}
+	}
+	submitted, err := field.submitted.resolve(ctx, ctx.State)
+	if err != nil || !submitted {
+		return nil, false, err
+	}
+
+	return nil, false, fmt.Errorf("filament: %s has no column %q", ctx.SubjectType(), column)
+}
+
+// Configuration is derived on a request-local copy. In particular, resolving a
+// dynamic schema must never append attributes to a shared policy.
+func (p *ModelPersistence[T]) configured(ctx *Context, record *T, values *FormState) (*ModelPersistence[T], error) {
+	local := *p
+	local.attributes = slices.Clone(p.attributes)
+	local.related = nil
+	local.loaded = NewFormState(nil)
+	state := copyState(ctx.State)
+	base := strings.Join(ctx.where.container, ".")
+	loading := values == nil
+	nativePaths := map[string]bool{}
+	if (p.deleting || p.reconstruct) && record != nil {
+		for _, attribute := range db.Fields(reflect.TypeFor[T]()) {
+			path := join(base, attribute.Column)
+			if _, present := getPath(state, path); !present {
+				value, err := normalize(attribute.Value(reflect.ValueOf(record).Elem()).Interface())
+				if err != nil {
+					return nil, err
+				}
+				state.Set(path, value)
+				nativePaths[path] = true
+			}
+		}
+	}
+	var walk func(*Context, []Component, string, string, bool) error
+	walk = func(parent *Context, components []Component, container, location string, schemasHidden bool) error {
+		for index, component := range components {
+			if _, ok := component.(*Form); ok {
+				continue
+			}
+			address := location + "/" + strconv.Itoa(index)
+			setting := subjectSetting{}
+			ownHidden := fixed(false)
+			if field, ok := component.(Field); ok {
+				setting = field.base().subject
+				ownHidden = field.base().hidden
+			} else if settings := settingsOf(component); settings != nil {
+				setting = settings.subject
+				ownHidden = settings.hidden
+			}
+			// Callback subjects are passive: the enclosing policy still owns
+			// the record and every attribute and relationship written below.
+			scoped := at(parent, where{container: persistenceContainer(join(base, container)), tree: ctx.where.tree}, state)
+			var source *Context
+			switch component := component.(type) {
+			case *persistenceGroup:
+				source = component.source
+			case *persistenceField:
+				source = component.source
+			}
+			if source != nil {
+				// Submission snapshots retain the subject resolved before helper
+				// projection and field transformations changed the state.
+				scoped.subject = source.subject
+				setting = subjectSetting{}
+			}
+			scoped, err := setting.context(scoped, address)
+			if err != nil {
+				return err
+			}
+			var relationship *relationshipSetting
+			var children []Component
+			var slots []*slot
+			var dynamic *componentSettings
+			conditionSetting := fixed(true)
+			path := container
+			if field, ok := component.(Field); ok {
+				settings := field.base()
+				path = join(container, settings.name)
+				relationship = settings.relationship
+				itemSchema := field.ItemSchema()
+				if itemSchema != nil {
+					schema, fixed := itemSchema.Value()
+					children = schema.snapshot().children()
+					if !fixed {
+						children = []Component{&persistenceGroup{componentSettings: componentSettings{schema: *itemSchema}}}
+					}
+				}
+				if relationship == nil {
+					attribute := persistenceAttribute{path: path, column: cmp.Or(settings.attribute, settings.name)}
+					if p.deleting || p.reconstruct {
+						fieldContainer := base
+						if container != "" {
+							fieldContainer = join(base, container)
+						}
+						fieldPath := join(base, path)
+						here := at(scoped, where{container: persistenceContainer(fieldContainer), path: fieldPath, tree: ctx.where.tree}, state)
+						column, columnError := persistenceColumn[T](attribute.column)
+						if _, present := getPath(state, fieldPath); !present || nativePaths[fieldPath] {
+							// Only reconstructed values need filling; existing browser or
+							// trusted submitted values have already crossed that boundary.
+							formField := &formField{Field: field, fieldSettings: settings}
+							var value any
+							var err error
+							if record != nil && columnError == nil {
+								value, err = normalize(column.Value(reflect.ValueOf(record).Elem()).Interface())
+								if err == nil {
+									state.Set(fieldPath, value)
+									value, err = formField.fillValue(here, state, value)
+								}
+								if err == nil {
+									value, err = formField.toBrowser(here, state, value)
+								}
+							} else {
+								value, err = formField.defaultValue(here, state)
+							}
+							if err != nil {
+								return err
+							}
+							state.Set(fieldPath, value)
+							delete(nativePaths, fieldPath)
+						}
+						if p.reconstruct && !p.deleting {
+							continue
+						}
+						submitted, err := settings.submitted.resolve(here, state)
+						if err != nil {
+							return err
+						}
+						if submitted {
+							if columnError != nil {
+								return columnError
+							}
+						}
+
+						continue
+					}
+					if loading && record != nil {
+						column, err := persistenceColumn[T](attribute.column)
+						if err != nil {
+							fieldContainer := base
+							if container != "" {
+								fieldContainer = join(base, container)
+							}
+							here := at(scoped, where{container: persistenceContainer(fieldContainer), path: join(base, path)}, state)
+							submitted, resolveError := settings.submitted.resolve(here, state)
+							if resolveError != nil {
+								return resolveError
+							}
+							if submitted {
+								return err
+							}
+							if _, present := getPath(state, join(base, path)); present {
+								continue
+							}
+							value, err := field.DefaultState(here)
+							if err != nil {
+								return err
+							}
+							if _, present := getPath(state, join(base, path)); !present {
+								state.Set(join(base, path), value)
+							}
+
+							continue
+						}
+						value, err := normalize(column.Value(reflect.ValueOf(record).Elem()).Interface())
+						if err != nil {
+							return err
+						}
+						local.loaded.Set(path, value)
+						if _, present := getPath(state, join(base, path)); !present {
+							state.Set(join(base, path), value)
+						}
+					}
+					if !loading {
+						local.attributes = append(local.attributes, attribute)
+					}
+
+					continue
+				}
+				if itemSchema == nil {
+					return errors.New("filament: a collection relationship requires an item schema")
+				}
+			} else if settings := settingsOf(component); settings != nil {
+				if settings.statePath != "" {
+					path = join(container, settings.statePath)
+				}
+				relationship = settings.relationship
+				conditionSetting = settings.relationshipCondition
+				schema, _ := settings.schema.Value()
+				children = schema.snapshot().children()
+				slots = settings.slots
+				if settings.schema.dynamic() {
+					dynamic = settings
+				}
+			} else {
+				continue
+			}
+			if relationship != nil && p.reconstruct && !p.deleting {
+				// Reconstructed writes use the same participation and condition
+				// snapshot as ordinary submissions, after defaults have settled.
+				continue
+			}
+			hidden := schemasHidden
+			if relationship != nil {
+				if _, collection := component.(Field); collection {
+					// A collection's visibility belongs to its owner, not each row.
+					if !p.deleting && !hidden && ownHidden.expr == nil {
+						var err error
+						hidden, err = ownHidden.resolve(scoped, state)
+						if err != nil {
+							return err
+						}
+					}
+					ownHidden = fixed(hidden)
+				}
+				// Resolve the owner's visibility and schema only after the related
+				// record's read check, retaining fixed children for protected values.
+				wrapper := &persistenceGroup{componentSettings: componentSettings{schema: schemaSetting(NewSchema(children)), slots: slots}}
+				callbackContainer := persistenceContainer(join(base, container))
+				if dynamic != nil {
+					callback := dynamic.schema
+					wrapper.schema = schemaSetting(func(here *Context) (*Schema, error) {
+						return callback.resolve(at(here, where{container: callbackContainer}, here.State), here.State)
+					})
+				}
+				wrapper.hidden = ownHidden
+				if hidden {
+					wrapper.hidden = fixed(true)
+				} else if ownHidden.using != nil {
+					wrapper.hidden = Prop[bool]{using: func(here *Context) (bool, error) {
+						return ownHidden.resolve(at(here, where{container: callbackContainer}, here.State), here.State)
+					}}
+				}
+				children, slots, dynamic = []Component{wrapper}, nil, nil
+			} else if !p.deleting && !hidden {
+				if ownHidden.expr == nil {
+					var err error
+					hidden, err = ownHidden.resolve(scoped, state)
+					if err != nil {
+						return err
+					}
+				}
+			}
+			if dynamic != nil {
+				children = nil
+				if p.deleting || !hidden {
+					var err error
+					var levels []string
+					if container != "" {
+						levels = strings.Split(join(base, container), ".")
+					} else {
+						levels = ctx.where.container
+					}
+					var schema *Schema
+					schema, err = dynamic.schema.resolve(at(scoped, where{container: levels}, state), state)
+					if err != nil {
+						return err
+					}
+					children = schema.snapshot().children()
+				}
+			}
+			if len(slots) > 0 {
+				namedChildren := make([]Component, 0, len(slots)+len(children))
+				for _, slot := range slots {
+					namedChildren = append(namedChildren, slot)
+				}
+				children = append(namedChildren, children...)
+			}
+			if relationship != nil {
+				if path == "" || relationship.parent != reflect.TypeFor[T]() {
+					return errors.New("filament: a relationship requires a state path and the enclosing persistence model as Parent")
+				}
+				source := relationship.source
+				if source == nil {
+					containerPath := base
+					if container != "" {
+						containerPath = join(base, container)
+					}
+					source = at(scoped, where{container: persistenceContainer(containerPath), path: join(base, path)}, state)
+				}
+				condition := true
+				if _, present := getPath(values, path); present && !loading && !p.deleting {
+					here := source
+					if conditionSetting.dynamic() && relationship.source == nil {
+						var err error
+						here, err = (subjectSetting{set: true, value: relationship.subject}).context(source, join(base, path)+"/relationship-condition")
+						if err != nil {
+							return err
+						}
+					}
+					var err error
+					condition, err = conditionSetting.resolve(here, here.State)
+					if err != nil {
+						return err
+					}
+				}
+				relation := relationship.build(path, children, relationship.itemSchemas, relationship.itemSelectors, source, p.reconstruct, condition).(persistedRelation[T])
+				if relationship.excluded && !p.deleting {
+					relation.save = func(*Context, *T, any) error { return nil }
+				}
+				if err := relation.check(); err != nil {
+					return err
+				}
+				local.related = append(local.related, relation)
+				if loading && record != nil {
+					value, err := relation.load(ctx, record)
+					if err != nil {
+						return err
+					}
+					local.loaded.Set(path, value)
+					if _, present := getPath(state, join(base, path)); !present {
+						state.Set(join(base, path), value)
+					}
+				}
+			} else if err := walk(scoped, children, path, address, hidden); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}
+	// Each configured owner has its own scope, including same-path rows in
+	// separate forms. Type-only subjects otherwise memoize without a parent check.
+	for pass := range resolveLimit {
+		before := state.values()
+		local.related = nil
+		local.attributes = slices.Clone(p.attributes)
+		if err := walk(ctx, p.schema, "", fmt.Sprintf("%p/%s/persistence", ctx.subject, base), false); err != nil {
+			return nil, err
+		}
+		if !p.deleting || reflect.DeepEqual(before, state.values()) {
+			break
+		}
+		if pass == resolveLimit-1 {
+			return nil, errors.New("filament: the reconstructed record's schema did not stabilize")
+		}
+	}
+	if p.reconstruct && !p.deleting {
+		here := *ctx
+		here.State = state
+		schema, err := p.reconstructedSchema(&here)
+		if err != nil {
+			return nil, err
+		}
+		local.schema = schema
+		local.reconstruct = false
+		local.attributes = slices.Clone(p.attributes)
+
+		return local.configured(&here, record, values)
+	}
+	if err := local.check(); err != nil {
+		return nil, err
+	}
+
+	return &local, nil
+}
+
+func (p *ModelPersistence[T]) reconstructedSchema(ctx *Context) ([]Component, error) {
+	state := ctx.State
+	for range resolveLimit {
+		resolved := &tree{flags: map[int]ownFlags{}, hiddenUsing: map[int]bool{}, stale: true}
+		// Keep full-root expression masking, but rebuild the item without
+		// inheriting outer repeater submission opt-ins.
+		if source := ctx.where.tree; source != nil {
+			resolved.entries = slices.Clone(source.entries)
+		}
+		start := len(resolved.entries)
+		if err := resolved.walk(p.schema, nil, ctx.where.container, -1, resolveMode{live: true, ctx: ctx, state: state}); err != nil {
+			return nil, err
+		}
+		resolved.index()
+		filled := false
+		for _, index := range resolved.fieldIndexes {
+			if index < start {
+				continue
+			}
+			entry := &resolved.entries[index]
+			if _, present := getPath(state, entry.path); present {
+				continue
+			}
+			here := resolved.contextFor(ctx, index, state)
+			value, err := entry.field.defaultValue(here, state)
+			if err != nil {
+				return nil, err
+			}
+			state.Set(entry.path, value)
+			filled = true
+		}
+		if filled {
+			continue
+		}
+		submitted := map[int]bool{}
+		excluded := map[int]bool{}
+		for _, index := range resolved.fieldIndexes {
+			entry := &resolved.entries[index]
+			if index < start || slices.ContainsFunc(resolved.ancestors(index), func(parent int) bool { return excluded[parent] }) {
+				continue
+			}
+			here, err := resolved.contextAround(ctx, index, state)
+			if err != nil {
+				return nil, err
+			}
+			fieldResolved, err := entry.field.resolve(here, state)
+			if err != nil {
+				return nil, err
+			}
+			participates, err := resolved.submittedAnyway(ctx, index, state, fieldResolved)
+			if err != nil {
+				return nil, err
+			}
+			if participates {
+				participates, err = entry.field.submitted.resolve(here, state)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !participates {
+				excluded[index] = true
+				continue
+			}
+			submitted[index] = true
+		}
+		indexes := []int{}
+		for _, index := range resolved.roots {
+			if index >= start {
+				indexes = append(indexes, index)
+			}
+		}
+
+		return resolved.persistenceSchema(ctx, state, indexes, submitted)
+	}
+
+	return nil, errors.New("filament: reconstructed persistence defaults kept changing the schema")
+}
+
+func ownedRelationship[T, R any](name, kind string) error {
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[T]()) {
+		if !strings.EqualFold(field.Name, name) && db.ColumnName(field.Name) != name {
+			continue
+		}
+		declared, options, _ := strings.Cut(field.Tag.Get("model"), ",")
+		if declared != kind || strings.Contains(options, "of_many=") {
+			break
+		}
+		related := field.Type
+		if related.Kind() == reflect.Pointer || related.Kind() == reflect.Slice {
+			related = related.Elem()
+		}
+		if related == reflect.TypeFor[R]() {
+			return nil
+		}
+
+		break
+	}
+
+	return fmt.Errorf("filament: %s.%s is not an owned %s relationship of %s", reflect.TypeFor[T](), name, kind, reflect.TypeFor[R]())
+}
+
+func persistenceSelector[T any](value any) (any, error) {
+	key, err := model.KeyField(reflect.TypeFor[T]())
+	if err != nil {
+		return nil, err
+	}
+	selector := reflect.New(key.Type)
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, selector.Interface()); err != nil {
+		text, ok := value.(string)
+		if !ok || json.Unmarshal([]byte(text), selector.Interface()) != nil {
+			return nil, invalidArguments("_record", "The record identifier is invalid.")
+		}
+	}
+
+	return selector.Elem().Interface(), nil
+}
+
+func persistenceColumn[T any](column string) (db.Field, error) {
+	for _, field := range db.Fields(reflect.TypeFor[T]()) {
+		if field.Column == column {
+			return field, nil
+		}
+	}
+
+	return db.Field{}, fmt.Errorf("filament: %s has no column %q", reflect.TypeFor[T](), column)
+}
+
+func keyColumn[T any](key reflect.StructField) string {
+	for _, field := range db.Fields(reflect.TypeFor[T]()) {
+		if slices.Equal(field.Index, key.Index) {
+			return field.Column
+		}
+	}
+
+	panic("filament: a native model key has no column")
+}
+
+func persistenceKey[T any](record *T) string {
+	return fmt.Sprint(model.Keys([]T{*record})[0])
+}
+
+func rootPersistenceContext(ctx *Context) *Context {
+	here := *ctx
+	here.subject = nil
+	here.replacements = nil
+	here.Context = context.WithValue(here.Context, persistenceBoundaryKey{}, PersistenceOperation(""))
+
+	return &here
+}
+
+type persistenceBoundaryKey struct{}

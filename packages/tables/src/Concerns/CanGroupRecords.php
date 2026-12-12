@@ -70,7 +70,7 @@ trait CanGroupRecords
     {
         $group = $this->getTableGrouping();
 
-        if (! $group) {
+        if (! $group instanceof Group) {
             return $query;
         }
 

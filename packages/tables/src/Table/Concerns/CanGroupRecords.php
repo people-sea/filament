@@ -130,7 +130,7 @@ trait CanGroupRecords
             ->table($this)
             ->authorize(true);
 
-        if ($this->modifyGroupRecordsTriggerActionUsing) {
+        if ($this->modifyGroupRecordsTriggerActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyGroupRecordsTriggerActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -145,11 +145,11 @@ trait CanGroupRecords
     {
         $defaultGroup = $this->getDefaultGroup();
 
-        if (! $defaultGroup) {
+        if (! $defaultGroup instanceof Group) {
             return false;
         }
 
-        return $this->getGroup($defaultGroup->getId()) !== null;
+        return $this->getGroup($defaultGroup->getId()) instanceof Group;
     }
 
     public function areGroupingSettingsInDropdownOnDesktop(): bool
@@ -186,7 +186,7 @@ trait CanGroupRecords
 
         $group = $this->getGroup($defaultGroup);
 
-        if ($group) {
+        if ($group instanceof Group) {
             return $group;
         }
 
@@ -252,7 +252,7 @@ trait CanGroupRecords
      */
     protected function isRenderGroupsOnly(): bool
     {
-        return $this->isGroupsOnly() && $this->getGrouping();
+        return $this->isGroupsOnly() && $this->getGrouping() instanceof Group;
     }
 
     /**

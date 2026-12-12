@@ -227,7 +227,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
     public function getAddAction(): Action
     {
         $action = Action::make($this->getAddActionName())
-            ->label(fn (Builder $component) => $component->getAddActionLabel())
+            ->label(fn (Builder $component): string => $component->getAddActionLabel())
             ->color('gray')
             ->action(function (array $arguments, Builder $component, array $data = []): void {
                 $newUuid = $component->generateUuid();
@@ -272,7 +272,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
                 });
         }
 
-        if ($this->modifyAddActionUsing) {
+        if ($this->modifyAddActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyAddActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -314,7 +314,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
     public function getAddBetweenAction(): Action
     {
         $action = Action::make($this->getAddBetweenActionName())
-            ->label(fn (Builder $component) => $component->getAddBetweenActionLabel())
+            ->label(fn (Builder $component): string => $component->getAddBetweenActionLabel())
             ->color('gray')
             ->action(function (array $arguments, Builder $component, array $data = []): void {
                 $state = $component->getRawState() ?? [];
@@ -370,7 +370,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
                 });
         }
 
-        if ($this->modifyAddBetweenActionUsing) {
+        if ($this->modifyAddBetweenActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyAddBetweenActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -424,7 +424,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
             ->size(Size::Small)
             ->visible(fn (Builder $component): bool => $component->isCloneable());
 
-        if ($this->modifyCloneActionUsing) {
+        if ($this->modifyCloneActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyCloneActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -470,7 +470,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
             ->size(Size::Small)
             ->visible(fn (Builder $component): bool => $component->isDeletable());
 
-        if ($this->modifyDeleteActionUsing) {
+        if ($this->modifyDeleteActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyDeleteActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -520,7 +520,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
             ->size(Size::Small)
             ->visible(fn (Builder $component): bool => $component->isReorderable());
 
-        if ($this->modifyMoveDownActionUsing) {
+        if ($this->modifyMoveDownActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyMoveDownActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -573,7 +573,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
             ->size(Size::Small)
             ->visible(fn (Builder $component): bool => $component->isReorderable());
 
-        if ($this->modifyMoveUpActionUsing) {
+        if ($this->modifyMoveUpActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyMoveUpActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -631,7 +631,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
             ->size(Size::Small)
             ->visible(fn (Builder $component): bool => $component->isReorderableWithDragAndDrop());
 
-        if ($this->modifyReorderActionUsing) {
+        if ($this->modifyReorderActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyReorderActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -662,7 +662,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
             ->iconButton()
             ->size(Size::Small);
 
-        if ($this->modifyCollapseActionUsing) {
+        if ($this->modifyCollapseActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyCollapseActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -693,7 +693,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
             ->iconButton()
             ->size(Size::Small);
 
-        if ($this->modifyExpandActionUsing) {
+        if ($this->modifyExpandActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyExpandActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -723,7 +723,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
             ->link()
             ->size(Size::Small);
 
-        if ($this->modifyCollapseAllActionUsing) {
+        if ($this->modifyCollapseAllActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyCollapseAllActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -753,7 +753,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
             ->link()
             ->size(Size::Small);
 
-        if ($this->modifyExpandAllActionUsing) {
+        if ($this->modifyExpandAllActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyExpandAllActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -786,7 +786,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
 
                 return $state[$arguments['item']]['data'] ?? [];
             })
-            ->schema(function (array $arguments, Builder $component) {
+            ->schema(function (array $arguments, Builder $component): array {
                 return $component->getChildSchema($arguments['item'])
                     ?->getClone()
                     ->getComponents(withHidden: true) ?? [];
@@ -813,7 +813,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
             ->size(Size::Small)
             ->visible(fn (Builder $component): bool => (! $component->isDisabled()) && $component->hasBlockPreviews());
 
-        if ($this->modifyEditActionUsing) {
+        if ($this->modifyEditActionUsing instanceof Closure) {
             $action = $this->evaluate($this->modifyEditActionUsing, [
                 'action' => $action,
             ]) ?? $action;
@@ -1587,7 +1587,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
         // `$isFirst` / `$isLast` calculations.
         $items = array_filter(
             $items,
-            static fn ($item): bool => $item->getParentComponent() instanceof Block,
+            static fn (Schema $item): bool => $item->getParentComponent() instanceof Block,
         );
 
         $blockPickerBlocks = $this->getBlockPickerBlocks();
@@ -1896,7 +1896,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
     {
         return [
             'data-reorder-owner' => true,
-            'data-reorder-items' => e(json_encode(array_map('strval', array_keys($items)))),
+            'data-reorder-items' => e(json_encode(array_map(strval(...), array_keys($items)))),
             'x-load' => true,
             'x-load-src' => FilamentAsset::getAlpineComponentSrc('builder', 'filament/forms'),
             'x-data' => 'builderFormComponent(' . Js::from([
@@ -1921,7 +1921,7 @@ class Builder extends Field implements HasEmbeddedView, HasExtraItemActions
         return [
             ...($isVisuallyHidden ? ['tabindex' => -1, 'data-reorder-hidden' => true] : []),
             'data-reorder-direction' => $direction,
-            'data-reorder-action' => ($action->getActionFunction() && (! $action->getLivewireEventClickHandler()) && blank($action->getParentActionCallLivewireClickHandler())) ? $action->getLivewireClickHandler() : null,
+            'data-reorder-action' => ($action->getActionFunction() instanceof Closure && (! $action->getLivewireEventClickHandler()) && blank($action->getParentActionCallLivewireClickHandler())) ? $action->getLivewireClickHandler() : null,
             ...$this->getItemActionAttributes($action->getArguments()),
         ];
     }

@@ -2,15 +2,15 @@
 
 ## Introduction
 
-**Status: Draft.** This specification describes the intended shared capabilities of Filament across languages. It is not a feature-completeness claim for the current PHP, Rust, Go, or any other implementation.
+**Status: Draft.** This specification describes the intended shared capabilities of Filament implementations across frameworks and languages. It is not a feature-completeness claim for the current Laravel PHP, Laravel Rust, Laravel Go, or any other implementation. The current Inertia-based implementations are unreleased and experimental, with no compatibility guarantees.
 
 Filament is an application layer for building business software. Its UI, APIs, and agents use the same underlying application capabilities.
 
-This specification describes the concepts and behavior shared by PHP, Rust, Go, and future implementations. It is a conceptual contract, not a common backend API or serialized format.
+This specification describes the concepts and behavior shared by Filament implementations, including Laravel PHP, Laravel Rust, Laravel Go, and future frameworks and languages. It is a conceptual contract, not a common backend API or serialized format.
 
-PHP compatibility, migration paths, and release timing belong in a separate adoption plan. The shared direction does not require immediate breaking changes to PHP.
+This specification covers the Inertia-based implementations in `laravel-php/`, `laravel-rust/`, and `laravel-go/`. The Livewire-based implementation is in `packages/` and has its own documentation in `docs/` and `packages/*/docs/`.
 
-Its location on the PHP repository's 5.x branch does not mean these capabilities are all present in PHP 5.x.
+Its location on the Filament repository's 5.x branch does not make this a specification for the Livewire-based Filament 5.x release.
 
 ## Reading guide
 
@@ -38,14 +38,14 @@ The principles below apply across the topic documents. The [future-scope documen
 
 ## Core constructs and component coverage
 
-**Every Filament implementation provides these core building blocks.** Familiar UI concepts are part of Filament, even when each language builds them differently.
+**Every Filament implementation covered by this specification must provide these core building blocks.** Familiar UI concepts are part of Filament, even when each implementation builds them differently.
 
 - Schemas, forms, tables, and infolists.
 - Widgets.
 - Resource pages and custom pages.
 - Transient notifications, including flash notifications, and stored notifications, including database notifications.
 
-The agreed component catalogues appear in [Schemas and components](schemas-and-components.md). Inclusion of a construct does not automatically adopt all of its PHP capabilities. Remaining open decisions and deferred ideas are tracked in [Future scope and open questions](future-scope.md).
+The agreed component catalogues appear in [Schemas and components](schemas-and-components.md). Inclusion of a construct does not require feature parity with the Livewire-based implementation. Remaining open decisions and deferred ideas are tracked in [Future scope and open questions](future-scope.md).
 
 Throughout this specification, a required capability must be available to applications; it need not be enabled in every panel or exposed through every interface. Explicitly optional and deferred capabilities are identified separately.
 
@@ -64,7 +64,7 @@ The specification supports reuse from richer definitions without requiring a fix
 
 ## Dynamic configuration
 
-Filament supports configuration whose values depend on current state or context, rather than only fixed values. This is a shared capability across Filament, not just a feature of form fields. It lets applications adapt their behavior and presentation without rebuilding the surrounding definitions.
+Filament supports configuration whose values depend on current state or context, rather than only fixed values. This is a shared capability across implementations, not just a feature of form fields. It lets applications adapt their behavior and presentation without rebuilding the surrounding definitions.
 
 Dynamic values share one context, which includes the current caller and any current form state, rather than each component defining its own. Where relevant it adds more, such as the record a table row shows. Any component setting without side effects should be able to be dynamic, even choices such as whether a field accepts several values, which may differ between users. An implementation may keep fixed what identifies a component and where its value is kept, because other parts of the application rely on them. Each implementation decides how dynamic values are expressed, what else the context contains, and when values are recalculated. The specification does not prescribe a callback API.
 
@@ -91,23 +91,24 @@ Filament's UI must be usable with a keyboard and assistive technology:
 
 This covers the interface and its formatting, not a system for translating stored business content.
 
-## Relationship to Filament PHP
+## Shared concepts
 
-The specification keeps the strengths that make Filament familiar while separating them from PHP-specific technology. It is a common direction for implementations, not a requirement to copy every PHP feature or method.
+Filament's Livewire-based and Inertia-based implementations share familiar concepts, with APIs and rendering suited to their underlying frameworks. This specification defines how those concepts apply to the Inertia-based implementations it covers.
 
-| Existing concept | Direction |
+| Concept | Role in this specification |
 | --- | --- |
-| Panels | Keep their organizational role; extend it beyond the browser UI. |
-| Resources backed by Eloquent | Keep the straightforward model integration; allow other persistence layers. |
-| Actions | Keep the name, schema placement, and familiar UI configuration. Support shared application behavior without requiring it for UI-only actions. |
-| Custom persistence in actions and pages | Keep the flexibility. Give behavior needed by all interfaces a shared home. |
-| Model-aware forms, tables, and infolists | Keep model support and independent use. |
-| Validation configured on UI fields | Keep it with the component, including support for frontend feedback. Do not force API or agent inputs to use the same representation or rules. |
-| Pages and server-configured UI | Keep schema-based UI composition. Reads and actions own behavior shared with other interfaces; pages establish their destination, access, and context. |
+| Panels | Organize capabilities across the browser UI and other interfaces. |
+| Resources backed by models | Provide straightforward model integration and allow other persistence layers. |
+| Actions | Provide schema placement and UI configuration. Support shared application behavior without requiring it for UI-only actions. |
+| Custom persistence in actions and pages | Allow flexible persistence, with a shared home for behavior needed by all interfaces. |
+| Model-aware forms, tables, and infolists | Support model integration and independent use. |
+| [UI schemas](schemas-and-components.md#schemas) | Own component composition and immediate layout, without taking over form state, execution or persistence. |
+| Validation configured on UI fields | Attach validation to the component, including support for frontend feedback. API and agent inputs may use different representations and rules. |
+| Pages and server-configured UI | Compose UI through schemas. Reads and actions own behavior shared with other interfaces; pages establish their destination, access, and context. |
 | Nested resources | Require parent-record context across interfaces, independently of relation managers or related pages. |
-| Features shaped by Livewire or Alpine | Assess the user-facing need separately from the implementation mechanism. Nothing is included or excluded solely because PHP currently implements it. |
+| Framework-specific features | Assess the user-facing need separately from the implementation mechanism. A feature's presence in one implementation does not determine its inclusion in another. |
 
-The shared design also makes some deliberate choices beyond copying familiar APIs:
+The specification also defines these design choices:
 
 | Decision | Reason |
 | --- | --- |

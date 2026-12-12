@@ -1,0 +1,400 @@
+<?php
+
+namespace Filament;
+
+use ArrayObject;
+use Closure;
+use Filament\Forms\Components\Field;
+use Filament\Forms\Get;
+use Filament\Forms\Set;
+use Filament\Forms\State;
+use Filament\Schema\Components\Component;
+use Filament\Subject\SubjectScope;
+use Illuminate\Contracts\Container\BindingResolutionException;
+use Illuminate\Contracts\Container\ContextualAttribute;
+use Illuminate\Http\Request;
+use LogicException;
+use ReflectionAttribute;
+use ReflectionFunction;
+use ReflectionNamedType;
+use ReflectionParameter;
+use WeakMap;
+
+class Context
+{
+    /**
+     * @var ArrayObject<string, array{identity: object, type: class-string, passive: bool, parent: ?SubjectScope, parentRevision: int, parentResolution: int, container: string, state: array<array-key, mixed>, scope: SubjectScope}>
+     *
+     * @internal
+     */
+    public ArrayObject $subjects;
+
+    protected ?SubjectScope $subject = null;
+
+    /** @var array<string, SubjectScope | null> */
+    protected array $itemSubjects = [];
+
+    /** @var WeakMap<SubjectScope, object> | null */
+    protected ?WeakMap $subjectReplacements = null;
+
+    /** @var WeakMap<Closure, list<ReflectionParameter>> | null */
+    protected static ?WeakMap $callbackParameters = null;
+
+    /** @var Closure(string): mixed | null */
+    protected ?Closure $expressionValues = null;
+
+    /** @var array<string, array<string, mixed>> */
+    protected array $expressions = [];
+
+    public function __construct(
+        public Request $request,
+        public State $state = new State,
+        protected string $container = '',
+        protected mixed $previous = null,
+    ) {
+        $this->subjects = new ArrayObject;
+    }
+
+    public function getContainer(): string
+    {
+        return $this->container;
+    }
+
+    protected ?string $itemKey = null;
+
+    protected ?int $itemIndex = null;
+
+    /** @internal */
+    public function withItem(string $key, int $index): static
+    {
+        $context = clone $this;
+        $context->itemKey = $key;
+        $context->itemIndex = $index;
+
+        return $context;
+    }
+
+    public function getItemKey(): ?string
+    {
+        return $this->itemKey;
+    }
+
+    public function getItemIndex(): ?int
+    {
+        return $this->itemIndex;
+    }
+
+    /** @return class-string | null */
+    public function getSubjectType(): ?string
+    {
+        return $this->subject?->type;
+    }
+
+    /**
+     * @template TSubject of object
+     *
+     * @param  class-string<TSubject> | null  $subjectType
+     * @return ($subjectType is null ? object : TSubject) | null
+     */
+    public function getSubject(?string $subjectType = null): ?object
+    {
+        if ($this->subject === null) {
+            return null;
+        }
+
+        if ($subjectType !== null && $subjectType !== $this->subject->type) {
+            throw new LogicException('The requested subject type does not match the configured subject.');
+        }
+
+        return $this->subjectReplacements[$this->subject] ?? $this->subject->instance;
+    }
+
+    /** @param class-string | null $subjectType */
+    public function getParentSubject(?string $subjectType = null): ?object
+    {
+        return $this->withSubjectScope($this->subject?->parent)->getSubject($subjectType);
+    }
+
+    public function replaceSubject(object $subject): void
+    {
+        if ($this->subjectReplacements === null || $this->subject === null) {
+            throw new LogicException('Subjects may only be replaced by submit handlers and writing methods with a subject.');
+        }
+
+        if (! $subject instanceof $this->subject->type) {
+            throw new LogicException('A replacement subject must match the configured subject type.');
+        }
+        $this->subjectReplacements[$this->subject] = $subject;
+    }
+
+    /** @internal */
+    public function getSubjectScope(): ?SubjectScope
+    {
+        return $this->subject;
+    }
+
+    /** @internal */
+    public function withSubjectScope(?SubjectScope $scope): static
+    {
+        $context = clone $this;
+        $context->subject = $scope;
+
+        return $context;
+    }
+
+    /** @internal */
+    public function writingSubjects(): static
+    {
+        $context = clone $this;
+        $context->subjectReplacements = new WeakMap;
+
+        return $context;
+    }
+
+    /** @internal */
+    public function publishSubjects(bool &$published = false): Closure
+    {
+        $before = [];
+
+        foreach ($this->subjectReplacements ?? [] as $scope => $subject) {
+            $before[] = [$scope, $scope->instance, $scope->revision];
+            $scope->instance = $subject;
+            $scope->revision++;
+        }
+        $published = $before !== [];
+
+        return static function () use ($before): void {
+            foreach ($before as [$scope, $subject, $revision]) {
+                $scope->instance = $subject;
+                $scope->revision = $revision;
+            }
+        };
+    }
+
+    public function get(string $path): mixed
+    {
+        return $this->state->get(State::relative($this->container, $path));
+    }
+
+    public function getString(string $path): string
+    {
+        $value = $this->get($path);
+
+        return is_string($value) ? $value : '';
+    }
+
+    public function set(string $path, mixed $value): void
+    {
+        $this->state->set(State::relative($this->container, $path), $value);
+    }
+
+    public function old(): mixed
+    {
+        return $this->previous;
+    }
+
+    /**
+     * @template TValue
+     * @template TResult = mixed
+     *
+     * @param  TValue | Expression<TValue> | Closure(mixed ...): TResult  $value
+     * @param  array<string, mixed>  $parameters
+     * @return ($value is Closure ? TResult : TValue)
+     */
+    public function evaluate(mixed $value, ?Component $component = null, array $parameters = []): mixed
+    {
+        if ($value instanceof Expression) {
+            return $value->evaluate($this);
+        }
+
+        if (! $value instanceof Closure) {
+            return $value;
+        }
+
+        static::$callbackParameters ??= new WeakMap;
+        $reflectedParameters = static::$callbackParameters[$value] ??= new ReflectionFunction($value)->getParameters();
+
+        if ($reflectedParameters === []) {
+            return $value();
+        }
+
+        $get = null;
+        $set = null;
+        $named = [
+            'context' => $this,
+            'request' => $this->request,
+            'state' => $this->state,
+            'old' => $this->old(),
+            'subjectType' => $this->getSubjectType(),
+            'subject' => $this->getSubject(),
+            'parentSubject' => $this->getParentSubject(),
+        ];
+        $objects = [$this, $this->request, $this->state];
+
+        if (($subject = $this->getSubject()) !== null) {
+            $objects[] = $subject;
+        }
+
+        if ($component !== null) {
+            $named['component'] = $component;
+            $objects[] = $component;
+
+            if ($component instanceof Field) {
+                $named['value'] = $this->get($component->getName());
+            }
+        }
+
+        $named = array_replace($named, $parameters);
+        $arguments = [];
+
+        foreach ($reflectedParameters as $parameter) {
+            $name = $parameter->getName();
+
+            if ($name === 'get' && ! array_key_exists($name, $named)) {
+                $named[$name] = $get ??= app(Get::class, ['context' => $this]);
+            } elseif ($name === 'set' && ! array_key_exists($name, $named)) {
+                $named[$name] = $set ??= app(Set::class, ['context' => $this]);
+            }
+
+            if (array_key_exists($name, $named)) {
+                $arguments[] = $named[$name];
+
+                continue;
+            }
+
+            $attribute = $parameter->getAttributes(ContextualAttribute::class, ReflectionAttribute::IS_INSTANCEOF)[0] ?? null;
+
+            if ($attribute !== null) {
+                $dependency = app()->resolveFromAttribute($attribute, $parameter);
+                app()->fireAfterResolvingAttributeCallbacks($parameter->getAttributes(), $dependency);
+                $arguments[] = $dependency;
+
+                continue;
+            }
+
+            $type = $parameter->getType();
+
+            if ($type instanceof ReflectionNamedType && ! $type->isBuiltin()) {
+                $class = $type->getName();
+
+                if (is_a(Get::class, $class, true)) {
+                    $arguments[] = $get ??= app(Get::class, ['context' => $this]);
+
+                    continue;
+                }
+
+                if (is_a(Set::class, $class, true)) {
+                    $arguments[] = $set ??= app(Set::class, ['context' => $this]);
+
+                    continue;
+                }
+
+                foreach ($objects as $object) {
+                    if ($object instanceof $class) {
+                        $arguments[] = $object;
+
+                        continue 2;
+                    }
+                }
+
+                if ($this->getSubjectType() !== null && is_a($this->getSubjectType(), $class, true)) {
+                    $arguments[] = $this->getSubject();
+
+                    continue;
+                }
+
+                if (! $parameter->isDefaultValueAvailable() || app()->bound($class)) {
+                    $arguments[] = app()->make($class);
+
+                    continue;
+                }
+            }
+
+            if ($parameter->isDefaultValueAvailable()) {
+                $arguments[] = $parameter->getDefaultValue();
+            } elseif ($parameter->isVariadic()) {
+                continue;
+            } else {
+                throw new BindingResolutionException("Unable to resolve callback parameter [\${$name}].");
+            }
+        }
+
+        return $value(...$arguments);
+    }
+
+    /**
+     * @template TValue
+     * @template TResult = mixed
+     *
+     * @param  TValue | Expression<TValue> | Closure(mixed ...): TResult  $value
+     * @param  array<string, mixed>  $parameters
+     * @return ($value is Closure ? TResult : TValue)
+     */
+    public function prop(string $name, mixed $value, ?Component $component = null, array $parameters = []): mixed
+    {
+        if ($value instanceof Expression) {
+            $this->expressions[$name] = $value->toArray($this->container);
+        } else {
+            unset($this->expressions[$name]);
+        }
+
+        return ($value instanceof Closure ? $this->inside('') : $this)->evaluate($value, $component, $parameters);
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    public function getExpressions(): array
+    {
+        return $this->expressions;
+    }
+
+    public function getExpressionValue(string $path): mixed
+    {
+        $path = State::relative($this->container, $path);
+
+        return $this->expressionValues === null ? $this->state->get($path) : ($this->expressionValues)($path);
+    }
+
+    /** @param Closure(string): mixed | null $values */
+    public function withExpressionValues(?Closure $values): static
+    {
+        $context = clone $this;
+        $context->expressionValues = $values;
+
+        return $context;
+    }
+
+    /** The same request with its own copy of the state, for a component in the container at `$container`, relative to this one. */
+    public function inside(string $container): static
+    {
+        $container = State::relative($this->container, $container);
+        $context = $this->at(clone $this->state, $container)
+            ->withSubjectScope($this->itemSubjects[$container] ?? $this->subject);
+        $context->subjectReplacements = null;
+
+        return $context;
+    }
+
+    /**
+     * @param  array<string, SubjectScope | null>  $subjects
+     *
+     * @internal
+     */
+    public function withItemSubjects(array $subjects): static
+    {
+        $context = clone $this;
+        $context->itemSubjects = $subjects;
+
+        return $context;
+    }
+
+    public function at(State $state, string $container = '', mixed $old = null): static
+    {
+        $context = clone $this;
+        $context->state = $state;
+        $context->container = $container;
+        $context->previous = $old;
+        $context->expressions = [];
+
+        return $context;
+    }
+}

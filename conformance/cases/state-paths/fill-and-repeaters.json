@@ -152,11 +152,16 @@
                                             "type": "text",
                                             "key": "addresses.received",
                                             "props": {
+                                                "color": "gray",
+                                                "size": null,
+                                                "weight": null,
+                                                "badge": false,
                                                 "content": "Nothing received"
                                             }
                                         }
                                     ]
-                                }
+                                },
+                                "$any"
                             ]
                         }
                     }
@@ -166,7 +171,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "addresses.lines",
                     "method": "add",
@@ -243,7 +248,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "addresses.address.lines",
                     "method": "add",
@@ -265,7 +270,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "addresses",
                     "method": "submit",
@@ -299,6 +304,10 @@
                                 "type": "text",
                                 "key": "addresses.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "{\"address\":{\"city\":\"Leeds\",\"lines\":[{\"line\":\"2 High St\"}]},\"members\":[{\"name\":\"Bob\",\"meta\":{\"role\":\"editor\"}}]}"
                                 }
                             }
@@ -310,7 +319,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "addresses",
                     "method": "submit",

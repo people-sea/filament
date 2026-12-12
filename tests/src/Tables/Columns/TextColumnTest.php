@@ -268,7 +268,7 @@ describe('rendering', function (): void {
             ->assertDontSeeHtml('one two three four five');
     });
 
-    it('renders an `html()` state through Filament\'s sanitizer', function (): void {
+    it("renders an `html()` state through Filament's sanitizer", function (): void {
         Post::factory()->create();
 
         livewire(RenderTextColumnWithHtml::class)
@@ -333,7 +333,7 @@ describe('rendering', function (): void {
         $post = Post::factory()->create(['title' => 'Quarterly report']);
         $url = ($urlType === 'record') ? "https://example.test/posts/{$post->getKey()}" : 'https://example.test/foo';
 
-        $component = livewire(RenderTextColumnWithUrl::class, compact('urlType', 'rendering'))
+        $component = livewire(RenderTextColumnWithUrl::class, ['urlType' => $urlType, 'rendering' => $rendering])
             ->assertSuccessful();
         $column = $component->instance()->getTable()->getColumn('title')->record($post);
 
@@ -804,7 +804,7 @@ class RenderTextColumnWithRelatedRecords extends Component implements HasActions
             TextColumn::make('users.name')
                 ->badge()
                 ->default('No users')
-                ->prefix(static fn (mixed $state, ?User $relatedRecord): string => $relatedRecord ? "{$state}:{$relatedRecord->getKey()}:" : '')
+                ->prefix(static fn (mixed $state, ?User $relatedRecord): string => $relatedRecord instanceof User ? "{$state}:{$relatedRecord->getKey()}:" : '')
                 ->formatStateUsing(static fn (Team $record, ?User $relatedRecord, string $state): string => "{$record->name}:" . ($relatedRecord?->email ?? 'none') . ":{$state}"),
         ]);
     }

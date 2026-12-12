@@ -1,40 +1,42 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Filament\Tables\View;
 
 class TablesIconAlias
 {
-    const ACTIONS_DISABLE_REORDERING = 'tables::actions.disable-reordering';
+    public const ACTIONS_DISABLE_REORDERING = 'tables::actions.disable-reordering';
 
-    const ACTIONS_ENABLE_REORDERING = 'tables::actions.enable-reordering';
+    public const ACTIONS_ENABLE_REORDERING = 'tables::actions.enable-reordering';
 
-    const ACTIONS_FILTER = 'tables::actions.filter';
+    public const ACTIONS_FILTER = 'tables::actions.filter';
 
-    const ACTIONS_GROUP = 'tables::actions.group';
+    public const ACTIONS_GROUP = 'tables::actions.group';
 
-    const ACTIONS_OPEN_BULK_ACTIONS = 'tables::actions.open-bulk-actions';
+    public const ACTIONS_OPEN_BULK_ACTIONS = 'tables::actions.open-bulk-actions';
 
-    const ACTIONS_COLUMN_MANAGER = 'tables::actions.column-manager';
+    public const ACTIONS_COLUMN_MANAGER = 'tables::actions.column-manager';
 
-    const COLUMNS_COLLAPSE_BUTTON = 'tables::columns.collapse-button';
+    public const COLUMNS_COLLAPSE_BUTTON = 'tables::columns.collapse-button';
 
-    const COLUMNS_ICON_COLUMN_FALSE = 'tables::columns.icon-column.false';
+    public const COLUMNS_ICON_COLUMN_FALSE = 'tables::columns.icon-column.false';
 
-    const COLUMNS_ICON_COLUMN_TRUE = 'tables::columns.icon-column.true';
+    public const COLUMNS_ICON_COLUMN_TRUE = 'tables::columns.icon-column.true';
 
-    const EMPTY_STATE = 'tables::empty-state';
+    public const EMPTY_STATE = 'tables::empty-state';
 
     const FILTERS_REMOVE_ALL_BUTTON = 'tables::filters.remove-all-button';
 
-    const GROUPING_COLLAPSE_BUTTON = 'tables::grouping.collapse-button';
+    public const GROUPING_COLLAPSE_BUTTON = 'tables::grouping.collapse-button';
 
-    const HEADER_CELL_SORT_ASC_BUTTON = 'tables::header-cell.sort-asc-button';
+    public const HEADER_CELL_SORT_ASC_BUTTON = 'tables::header-cell.sort-asc-button';
 
-    const HEADER_CELL_SORT_BUTTON = 'tables::header-cell.sort-button';
+    public const HEADER_CELL_SORT_BUTTON = 'tables::header-cell.sort-button';
 
-    const HEADER_CELL_SORT_DESC_BUTTON = 'tables::header-cell.sort-desc-button';
+    public const HEADER_CELL_SORT_DESC_BUTTON = 'tables::header-cell.sort-desc-button';
 
-    const REORDER_HANDLE = 'tables::reorder.handle';
+    public const REORDER_HANDLE = 'tables::reorder.handle';
 
-    const SEARCH_FIELD = 'tables::search-field';
+    public const SEARCH_FIELD = 'tables::search-field';
 }

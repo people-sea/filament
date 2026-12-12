@@ -1,0 +1,1003 @@
+import { build } from 'esbuild'
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { test } from 'node:test'
+import { chromium } from 'playwright'
+import { expect } from 'playwright/test'
+
+function repeater(
+    items,
+    {
+        name = 'members',
+        label = 'Members',
+        addActionLabel = 'Add member',
+        disabled = false,
+        addable = true,
+        reorderable = true,
+        addBetween = false,
+        addBetweenActionLabel = 'Insert between',
+        addActionAlignment = 'start',
+        simple = false,
+        itemProps = () => ({}),
+    } = {},
+) {
+    return {
+        type: 'repeater',
+        key: `settings.${name}`,
+        props: {
+            name,
+            label,
+            addActionLabel,
+            addable,
+            reorderable,
+            addBetween,
+            addBetweenActionLabel,
+            addActionAlignment,
+            simple,
+            disabled,
+            required: false,
+            helperText: null,
+            live: null,
+        },
+        schema: items.map((item) => ({
+            type: 'repeater-item',
+            key: `settings.${name}.${item}`,
+            props: { item, ...itemProps(item) },
+            schema: [
+                {
+                    type: 'text-input',
+                    key: `settings.${name}.${item}.name`,
+                    props: {
+                        name: `${name}.${item}.name`,
+                        label: 'Member name',
+                        type: 'text',
+                        disabled,
+                        required: false,
+                        helperText: null,
+                        live: null,
+                    },
+                },
+            ],
+        })),
+    }
+}
+
+async function renderRepeater(
+    context,
+    method,
+    {
+        direction = 'ltr',
+        state = {
+            members: ['ada', 'grace', 'linus'],
+            'members.ada.name': 'Ada',
+            'members.grace.name': 'Grace',
+            'members.linus.name': 'Linus',
+        },
+        component = repeater(state.members),
+    } = {},
+) {
+    const dependencies = resolve('laravel-go/demo/node_modules')
+    const bundle = await build({
+        entryPoints: ['ui/tests/browser/fixtures/repeater.tsx'],
+        outfile: 'repeater.js',
+        bundle: true,
+        write: false,
+        jsx: 'automatic',
+        nodePaths: [dependencies],
+        alias: {
+            '@filament-hq/ui/react': resolve('ui/react/index.ts'),
+            react: resolve(dependencies, 'react'),
+            'react-dom': resolve(dependencies, 'react-dom'),
+        },
+        define: { 'process.env.NODE_ENV': '"development"' },
+    })
+    const browser = await chromium.launch()
+    context.after(() => browser.close())
+    const page = await browser.newPage()
+    await page.route('http://filament.test/', (route) => {
+        if (route.request().method() === 'POST') {
+            return method(route)
+        }
+
+        return route.fulfill({
+            contentType: 'text/html',
+            body: `<!doctype html><html lang="en" dir="${direction}"><title>Repeater</title><body><div id="root"></div></body></html>`,
+        })
+    })
+    await page.goto('http://filament.test/')
+    await page.evaluate(
+        (schema) => {
+            window.exampleSchema = schema
+        },
+        [
+            {
+                type: 'form',
+                key: 'settings',
+                props: { submitActionLabel: 'Save', state },
+                schema: [component],
+            },
+        ],
+    )
+    await page.addStyleTag({
+        content: bundle.outputFiles.find((file) => file.path.endsWith('.css'))
+            .text,
+    })
+    await page.addScriptTag({
+        content: bundle.outputFiles.find((file) => file.path.endsWith('.js'))
+            .text,
+    })
+
+    return page
+}
+
+for (const direction of ['ltr', 'rtl']) {
+    test(
+        `\`RepeaterItem\` actions have one tab stop, navigate ${direction} and preserve focus through writes`,
+        { timeout: 15_000 },
+        async (context) => {
+            const release = Promise.withResolvers()
+            context.after(() => release.resolve())
+            let writes = 0
+            const page = await renderRepeater(
+                context,
+                async (route) => {
+                    writes++
+                    if (writes === 1) {
+                        await release.promise
+                    }
+                    const request = route.request().postDataJSON()
+                    const members =
+                        request.method === 'reorder'
+                            ? request.arguments.items
+                            : request.state.members.filter(
+                                  (item) => item !== request.arguments.item,
+                              )
+
+                    return route.fulfill({
+                        json: {
+                            result: null,
+                            state: { members },
+                            nodes: { 'settings.members': repeater(members) },
+                        },
+                    })
+                },
+                { direction },
+            )
+
+            const first = page.getByRole('toolbar', {
+                name: 'Actions for item 1 of members',
+                exact: true,
+            })
+            const moveUp = first.getByRole('button', {
+                name: 'Move up item 1 of members',
+                exact: true,
+            })
+            const moveDown = first.getByRole('button', {
+                name: 'Move down item 1 of members',
+                exact: true,
+            })
+            const forward = direction === 'ltr' ? 'ArrowRight' : 'ArrowLeft'
+            const backward = direction === 'ltr' ? 'ArrowLeft' : 'ArrowRight'
+
+            await page.getByRole('button', { name: 'Before repeater' }).focus()
+            await page.keyboard.press('Tab')
+            await expect(moveDown).toBeFocused()
+            await moveDown.press(backward)
+            await expect(moveUp).toBeFocused()
+            await expect(moveUp).toHaveAttribute('aria-disabled', 'true')
+            await moveUp.press('Enter')
+            await expect
+                .poll(() =>
+                    page
+                        .getByRole('textbox')
+                        .evaluateAll((inputs) =>
+                            inputs.map((input) => input.value),
+                        ),
+                )
+                .toEqual(['Ada', 'Grace', 'Linus'])
+            await moveUp.press(forward)
+            await expect(moveDown).toBeFocused()
+            await moveDown.press(backward)
+            await expect(moveUp).toBeFocused()
+            await moveUp.press(backward)
+            await expect(
+                first.getByRole('button', {
+                    name: 'Delete item 1 of members',
+                    exact: true,
+                }),
+            ).toBeFocused()
+            await page.keyboard.press('Tab')
+            await expect(page.getByRole('textbox').first()).toBeFocused()
+            await page.keyboard.press('Shift+Tab')
+            await expect(
+                first.getByRole('button', {
+                    name: 'Delete item 1 of members',
+                    exact: true,
+                }),
+            ).toBeFocused()
+
+            await page.keyboard.press(backward)
+            await page.keyboard.press(backward)
+            await expect(moveDown).toBeFocused()
+            await moveDown.press('Space')
+            await expect.poll(() => writes).toBe(1)
+            for (const action of await first.getByRole('button').all()) {
+                await expect(action).toHaveAttribute('aria-disabled', 'true')
+            }
+            await expect(moveDown).toBeFocused()
+            await moveDown.press('Space')
+            release.resolve()
+            const moved = page.getByRole('toolbar', {
+                name: 'Actions for item 2 of members',
+                exact: true,
+            })
+            await expect(
+                moved.getByRole('button', {
+                    name: 'Move down item 2 of members',
+                    exact: true,
+                }),
+            ).toBeFocused()
+            await expect
+                .poll(() =>
+                    page
+                        .getByRole('textbox')
+                        .evaluateAll((inputs) =>
+                            inputs.map((input) => input.value),
+                        ),
+                )
+                .toEqual(['Grace', 'Ada', 'Linus'])
+
+            await page.keyboard.press(forward)
+            await page.keyboard.press(forward)
+            await page.keyboard.press('Enter')
+            await expect
+                .poll(() =>
+                    page
+                        .getByRole('textbox')
+                        .evaluateAll((inputs) =>
+                            inputs.map((input) => input.value),
+                        ),
+                )
+                .toEqual(['Grace', 'Linus'])
+            await expect(
+                page.getByRole('button', {
+                    name: 'Move up item 2 of members',
+                    exact: true,
+                }),
+            ).toBeFocused()
+            assert.equal(writes, 2)
+        },
+    )
+}
+
+test('`RepeaterField` adds and duplicates items with their current values and focuses the new field', async (context) => {
+    const requests = []
+    const page = await renderRepeater(
+        context,
+        (route) => {
+            const request = route.request().postDataJSON()
+            requests.push(request)
+            if (request.method === 'submit') {
+                return route.fulfill({
+                    json: {
+                        result: null,
+                        errors: {
+                            'members.added.name': 'Check the original member.',
+                        },
+                    },
+                })
+            }
+            const members =
+                request.method === 'add' ? ['added'] : ['added', 'copied']
+            const component = repeater(members)
+            for (const item of component.schema) {
+                item.schema[0].props.helperText = 'Use a full name.'
+            }
+
+            return route.fulfill({
+                json: {
+                    result: null,
+                    state: {
+                        members,
+                        ...(request.method === 'add'
+                            ? { 'members.added.name': 'New member' }
+                            : {
+                                  'members.copied.name':
+                                      request.state['members.added.name'],
+                              }),
+                    },
+                    nodes: { 'settings.members': component },
+                },
+            })
+        },
+        { state: { members: [] } },
+    )
+    const names = page.getByRole('textbox', {
+        name: 'Member name',
+        exact: true,
+    })
+    await expect(names).toHaveCount(0)
+    await page
+        .getByRole('button', { name: 'Add member', exact: true })
+        .press('Enter')
+    await expect(names).toHaveCount(1)
+    await expect(names.first()).toHaveValue('New member')
+    await expect(names.first()).toBeFocused()
+    await names.first().fill('Edited member')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(names.first()).toHaveAccessibleDescription(
+        'Use a full name. Check the original member.',
+    )
+    await page
+        .getByRole('button', {
+            name: 'Duplicate item 1 of members',
+            exact: true,
+        })
+        .press('Space')
+    await expect(names).toHaveCount(2)
+    await expect(names.nth(1)).toBeFocused()
+    await expect(names.first()).toHaveValue('Edited member')
+    await expect(names.nth(1)).toHaveValue('Edited member')
+    await expect(names.first()).toHaveAccessibleDescription(
+        'Use a full name. Check the original member.',
+    )
+    await expect(names.nth(1)).toHaveAccessibleDescription('Use a full name.')
+    assert.notEqual(
+        await names.first().getAttribute('id'),
+        await names.nth(1).getAttribute('id'),
+    )
+    await names.first().fill('Only the original')
+    await expect(names.nth(1)).toHaveValue('Edited member')
+    assert.deepEqual(
+        requests.map((request) => [request.component, request.method]),
+        [
+            ['settings.members', 'add'],
+            ['settings', 'submit'],
+            ['settings.members', 'duplicate'],
+        ],
+    )
+    assert.equal(requests[2].arguments.item, 'added')
+    assert.equal(requests[2].state['members.added.name'], 'Edited member')
+})
+
+test('`RepeaterItem` retains focus and edited values when moved to either boundary', async (context) => {
+    const requests = []
+    const page = await renderRepeater(
+        context,
+        (route) => {
+            const request = route.request().postDataJSON()
+            requests.push(request)
+            if (request.method === 'submit') {
+                return route.fulfill({
+                    json: {
+                        result: null,
+                        errors: { 'members.ada.name': 'Check Ada.' },
+                    },
+                })
+            }
+            const component = repeater(request.arguments.items)
+            for (const item of component.schema) {
+                item.schema[0].props.helperText = 'Use a full name.'
+            }
+            return route.fulfill({
+                json: {
+                    result: null,
+                    state: { members: request.arguments.items },
+                    nodes: {
+                        'settings.members': component,
+                    },
+                },
+            })
+        },
+        {
+            state: {
+                members: ['ada', 'grace'],
+                'members.ada.name': 'Ada',
+                'members.grace.name': 'Grace',
+            },
+        },
+    )
+    const names = page.getByRole('textbox', {
+        name: 'Member name',
+        exact: true,
+    })
+    await names.first().fill('Ada edited')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(names.first()).toHaveAccessibleDescription('Check Ada.')
+    await page
+        .getByRole('button', {
+            name: 'Move down item 1 of members',
+            exact: true,
+        })
+        .press('Space')
+    await expect(names.first()).toHaveValue('Grace')
+    await expect(names.nth(1)).toHaveValue('Ada edited')
+    await expect(names.first()).toHaveAccessibleDescription('Use a full name.')
+    await expect(names.nth(1)).toHaveAccessibleDescription(
+        'Use a full name. Check Ada.',
+    )
+    const down = page.getByRole('button', {
+        name: 'Move down item 2 of members',
+        exact: true,
+    })
+    await expect(down).toBeFocused()
+    await expect(down).toHaveAttribute('aria-disabled', 'true')
+    await down.press('Enter')
+    await down.press('ArrowLeft')
+    await page.keyboard.press('Enter')
+    await expect(names.first()).toHaveValue('Ada edited')
+    await expect(names.nth(1)).toHaveValue('Grace')
+    const up = page.getByRole('button', {
+        name: 'Move up item 1 of members',
+        exact: true,
+    })
+    await expect(up).toBeFocused()
+    await expect(up).toHaveAttribute('aria-disabled', 'true')
+    await up.press('Space')
+    await up.press('ArrowRight')
+    await page.keyboard.press('Space')
+    await expect(names.first()).toHaveValue('Grace')
+    await expect(names.nth(1)).toHaveValue('Ada edited')
+    assert.deepEqual(
+        requests
+            .filter((request) => request.method === 'reorder')
+            .map((request) => request.arguments.items),
+        [
+            ['grace', 'ada'],
+            ['ada', 'grace'],
+            ['grace', 'ada'],
+        ],
+    )
+})
+
+test('`RepeaterField` returns focus to Add after deleting the last item and can add again when empty', async (context) => {
+    const requests = []
+    const page = await renderRepeater(
+        context,
+        (route) => {
+            const request = route.request().postDataJSON()
+            requests.push(request)
+            const members =
+                request.method === 'add'
+                    ? ['new']
+                    : request.state.members.filter(
+                          (item) => item !== request.arguments.item,
+                      )
+            return route.fulfill({
+                json: {
+                    result: null,
+                    state: {
+                        members,
+                        ...(request.method === 'add' && {
+                            'members.new.name': 'New member',
+                        }),
+                    },
+                    nodes: { 'settings.members': repeater(members) },
+                },
+            })
+        },
+        {
+            state: {
+                members: ['ada', 'grace'],
+                'members.ada.name': 'Ada',
+                'members.grace.name': 'Grace',
+            },
+        },
+    )
+    const add = page.getByRole('button', { name: 'Add member', exact: true })
+    const names = page.getByRole('textbox', {
+        name: 'Member name',
+        exact: true,
+    })
+    await page
+        .getByRole('button', { name: 'Delete item 2 of members', exact: true })
+        .click()
+    await expect(names).toHaveCount(1)
+    await expect(names.first()).toHaveValue('Ada')
+    await expect(add).toBeFocused()
+    await page
+        .getByRole('button', { name: 'Delete item 1 of members', exact: true })
+        .press('Enter')
+    await expect(names).toHaveCount(0)
+    await expect(page.getByRole('toolbar')).toHaveCount(0)
+    await expect(add).toBeFocused()
+    await add.press('Space')
+    await expect(names).toHaveCount(1)
+    await expect(names.first()).toHaveValue('New member')
+    await expect(names.first()).toBeFocused()
+    assert.deepEqual(requests[2].state, { members: [] })
+})
+
+test('a disabled `RepeaterField` hides item actions, disables its fields and preserves values when re-enabled', async (context) => {
+    let disabled = true
+    const page = await renderRepeater(
+        context,
+        (route) => {
+            disabled = !disabled
+            return route.fulfill({
+                json: {
+                    result: null,
+                    nodes: {
+                        'settings.members': repeater(['ada'], { disabled }),
+                    },
+                },
+            })
+        },
+        {
+            state: { members: ['ada'], 'members.ada.name': 'Ada' },
+            component: repeater(['ada'], { disabled: true }),
+        },
+    )
+    const group = page.getByRole('group', { name: 'Members', exact: true })
+    const name = group.getByRole('textbox', {
+        name: 'Member name',
+        exact: true,
+    })
+    const add = group.getByRole('button', { name: 'Add member', exact: true })
+    await expect(name).toBeDisabled()
+    await expect(add).toBeDisabled()
+    await expect(group.getByRole('toolbar')).toHaveCount(0)
+    await expect(name).toHaveValue('Ada')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(name).toBeEnabled()
+    await expect(add).toBeEnabled()
+    await expect(group.getByRole('toolbar')).toHaveCount(1)
+    await expect(name).toHaveValue('Ada')
+    await name.fill('Ada edited')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(name).toBeDisabled()
+    await expect(add).toBeDisabled()
+    await expect(group.getByRole('toolbar')).toHaveCount(0)
+    await expect(name).toHaveValue('Ada edited')
+})
+
+test("`RepeaterField` hides the changes it doesn't allow, keeps fields editable and focuses the group for errors", async (context) => {
+    const component = repeater(['ada', 'grace'], {
+        addable: false,
+        reorderable: false,
+        itemProps: (item) =>
+            item === 'ada' ? { deletable: false, duplicable: false } : {},
+    })
+    component.props.helperText = 'Members come from the directory.'
+    const page = await renderRepeater(
+        context,
+        (route) =>
+            route.fulfill({
+                json: {
+                    result: null,
+                    errors: { members: 'Keep at least two members.' },
+                },
+            }),
+        {
+            state: {
+                members: ['ada', 'grace'],
+                'members.ada.name': 'Ada',
+                'members.grace.name': 'Grace',
+            },
+            component,
+        },
+    )
+    const group = page.getByRole('group', { name: 'Members', exact: true })
+
+    await expect(
+        page.getByRole('button', { name: 'Add member', exact: true }),
+    ).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Move / })).toHaveCount(0)
+    await expect(
+        page.getByRole('toolbar', { name: 'Actions for item 1 of members' }),
+    ).toHaveCount(0)
+    await expect(
+        page
+            .getByRole('toolbar', {
+                name: 'Actions for item 2 of members',
+                exact: true,
+            })
+            .getByRole('button'),
+    ).toHaveText(['Duplicate', 'Delete'])
+
+    const first = page.getByRole('textbox').first()
+    await first.fill('Ada Lovelace')
+    await expect(first).toHaveValue('Ada Lovelace')
+    await expect(group).toHaveAccessibleDescription(
+        'Members come from the directory.',
+    )
+
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(group).toBeFocused()
+    await expect(group).toHaveAccessibleDescription(
+        'Members come from the directory. Keep at least two members.',
+    )
+})
+
+test('`RepeaterField` inserts an item between two others, focuses it and aligns Add', async (context) => {
+    const requests = []
+    const options = {
+        addBetween: true,
+        addBetweenActionLabel: 'Insert here',
+        addActionAlignment: 'end',
+    }
+    const page = await renderRepeater(
+        context,
+        (route) => {
+            const request = route.request().postDataJSON()
+            requests.push(request)
+            const members = ['ada', 'inserted', 'grace']
+
+            return route.fulfill({
+                json: {
+                    result: null,
+                    state: { members, 'members.inserted.name': '' },
+                    nodes: {
+                        'settings.members': repeater(members, options),
+                    },
+                },
+            })
+        },
+        {
+            state: {
+                members: ['ada', 'grace'],
+                'members.ada.name': 'Ada',
+                'members.grace.name': 'Grace',
+            },
+            component: repeater(['ada', 'grace'], options),
+        },
+    )
+    const insert = page.getByRole('button', { name: /^Insert here / })
+
+    await expect(insert).toHaveCount(1)
+    await expect(insert).toHaveAccessibleName(
+        'Insert here items 1 and 2 of members',
+    )
+    await expect(insert).toHaveText('Insert here')
+    await expect(
+        page.locator('.fi-fo-repeater-add', {
+            has: page.getByRole('button', { name: 'Add member', exact: true }),
+        }),
+    ).toHaveAttribute('data-align', 'end')
+
+    await insert.press('Enter')
+    const names = page.getByRole('textbox')
+    await expect
+        .poll(() =>
+            names.evaluateAll((inputs) => inputs.map((input) => input.value)),
+        )
+        .toEqual(['Ada', '', 'Grace'])
+    await expect(names.nth(1)).toBeFocused()
+    await expect(
+        page.getByRole('button', { name: /^Insert here / }),
+    ).toHaveCount(2)
+    assert.deepEqual(
+        requests.map((request) => [request.method, request.arguments]),
+        [['add', { after: 'ada' }]],
+    )
+})
+
+test('a simple `RepeaterField` puts each field before its actions, keeps its label as its name and focuses added fields', async (context) => {
+    const page = await renderRepeater(
+        context,
+        (route) => {
+            const members = ['ada', 'grace', 'added']
+
+            return route.fulfill({
+                json: {
+                    result: null,
+                    state: { members, 'members.added.name': '' },
+                    nodes: {
+                        'settings.members': repeater(members, { simple: true }),
+                    },
+                },
+            })
+        },
+        {
+            state: {
+                members: ['ada', 'grace'],
+                'members.ada.name': 'Ada',
+                'members.grace.name': 'Grace',
+            },
+            component: repeater(['ada', 'grace'], { simple: true }),
+        },
+    )
+    const names = page.getByRole('textbox', {
+        name: 'Member name',
+        exact: true,
+    })
+
+    await expect(names).toHaveCount(2)
+    // The keyboard reaches each field, then the actions for its own item.
+    await names.first().focus()
+    await page.keyboard.press('Tab')
+    await expect(
+        page.getByRole('toolbar', {
+            name: 'Actions for item 1 of members',
+            exact: true,
+        }),
+    ).toContainText('Duplicate')
+    await expect(page.locator(':focus')).toHaveAccessibleName(
+        /item 1 of members$/,
+    )
+
+    await page.getByRole('button', { name: 'Add member', exact: true }).click()
+    await expect(names).toHaveCount(3)
+    await expect(names.nth(2)).toBeFocused()
+})
+
+test("deleting a simple item that holds a simple repeater focuses the next item's own actions", async (context) => {
+    const cells = (row) => ({
+        ...repeater(['c'], {
+            name: `rows.${row}.cells`,
+            label: 'Cells',
+            addLabel: 'Add cell',
+            simple: true,
+        }),
+        key: `settings.rows.${row}.cells`,
+    })
+    const rows = (items) => {
+        const outer = repeater(items, {
+            name: 'rows',
+            label: 'Rows',
+            addLabel: 'Add row',
+            simple: true,
+        })
+        outer.schema = outer.schema.map((item) => ({
+            ...item,
+            schema: [cells(item.props.item)],
+        }))
+
+        return outer
+    }
+    const page = await renderRepeater(
+        context,
+        (route) =>
+            route.fulfill({
+                json: {
+                    result: null,
+                    state: { rows: ['b'] },
+                    nodes: { 'settings.rows': rows(['b']) },
+                },
+            }),
+        {
+            state: {
+                rows: ['a', 'b'],
+                'rows.a.cells': ['c'],
+                'rows.a.cells.c.name': 'A',
+                'rows.b.cells': ['c'],
+                'rows.b.cells.c.name': 'B',
+            },
+            component: rows(['a', 'b']),
+        },
+    )
+
+    await page
+        .getByRole('button', { name: 'Delete item 1 of rows', exact: true })
+        .click()
+    await expect(
+        page.getByRole('button', {
+            name: 'Move up item 1 of rows',
+            exact: true,
+        }),
+    ).toBeFocused()
+})
+
+test('`RepeaterField` connects its helper and server validation error to Add and focuses the invalid control', async (context) => {
+    const component = repeater([])
+    component.props.helperText = 'Add your team members.'
+    component.props.required = true
+    let invalid = true
+    const page = await renderRepeater(
+        context,
+        (route) => {
+            const errors = invalid
+                ? { members: 'Add at least one member.' }
+                : {}
+            invalid = false
+            return route.fulfill({ json: { result: null, errors } })
+        },
+        { state: { members: [] }, component },
+    )
+    const add = page.getByRole('button', { name: 'Add member', exact: true })
+    await expect(add).toHaveAccessibleDescription('Add your team members.')
+    await expect(add).not.toHaveAttribute('aria-invalid', 'true')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(add).toBeFocused()
+    await expect(add).toHaveAttribute('aria-invalid', 'true')
+    await expect(add).toHaveAccessibleDescription(
+        'Add your team members. Add at least one member.',
+    )
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(add).not.toHaveAttribute('aria-invalid', 'true')
+    await expect(add).toHaveAccessibleDescription('Add your team members.')
+})
+
+for (const outcome of ['no-op', 'failure']) {
+    test(
+        `\`RepeaterField\` recovers from a ${outcome} write without moving focus on a later render`,
+        { timeout: 15_000 },
+        async (context) => {
+            const release = Promise.withResolvers()
+            context.after(() => release.resolve())
+            const requests = []
+            const page = await renderRepeater(
+                context,
+                async (route) => {
+                    const request = route.request().postDataJSON()
+                    requests.push(request)
+                    if (requests.length === 1) {
+                        await release.promise
+                        return route.fulfill(
+                            outcome === 'failure'
+                                ? { status: 500, json: {} }
+                                : {
+                                      json: {
+                                          result: null,
+                                          state: { members: ['ada'] },
+                                          nodes: {
+                                              'settings.members': repeater([
+                                                  'ada',
+                                              ]),
+                                          },
+                                      },
+                                  },
+                        )
+                    }
+                    const members =
+                        request.method === 'submit'
+                            ? ['ada', 'grace']
+                            : ['ada', 'grace', 'linus']
+                    return route.fulfill({
+                        json: {
+                            result: null,
+                            state: {
+                                members,
+                                'members.grace.name': 'Grace',
+                                ...(request.method === 'add' && {
+                                    'members.linus.name': 'Linus',
+                                }),
+                            },
+                            nodes: { 'settings.members': repeater(members) },
+                        },
+                    })
+                },
+                { state: { members: ['ada'], 'members.ada.name': 'Ada' } },
+            )
+            const add = page.getByRole('button', {
+                name: 'Add member',
+                exact: true,
+            })
+            await add.click()
+            await expect.poll(() => requests.length).toBe(1)
+            await expect(add).toHaveAttribute('aria-disabled', 'true')
+            await add.press('Enter')
+            release.resolve()
+            await expect(add).toBeEnabled()
+            await expect(add).toBeFocused()
+            await expect(page.getByRole('textbox')).toHaveCount(1)
+            if (outcome === 'failure') {
+                await expect(page.getByRole('alert')).not.toBeEmpty()
+            } else {
+                await expect(page.getByRole('alert')).toBeEmpty()
+            }
+            const save = page.getByRole('button', { name: 'Save', exact: true })
+            await save.click()
+            await expect(page.getByRole('textbox')).toHaveCount(2)
+            await expect(save).toBeFocused()
+            await expect(page.getByRole('alert')).toBeEmpty()
+            await add.click()
+            await expect(page.getByRole('textbox')).toHaveCount(3)
+            await expect(page.getByRole('textbox').nth(2)).toHaveValue('Linus')
+            await expect(page.getByRole('textbox').nth(2)).toBeFocused()
+            assert.deepEqual(
+                requests.map((request) => request.method),
+                ['add', 'submit', 'add'],
+            )
+        },
+    )
+}
+
+test(
+    'nested `RepeaterField` actions wait for the parent write, recover after failure and disappear with the parent',
+    { timeout: 15_000 },
+    async (context) => {
+        const nested = {
+            name: 'members.ada.links',
+            label: 'Links',
+            addActionLabel: 'Add link',
+        }
+        const component = repeater(['ada'])
+        component.schema[0].schema.push(repeater(['website'], nested))
+        const release = Promise.withResolvers()
+        context.after(() => release.resolve())
+        const requests = []
+        const page = await renderRepeater(
+            context,
+            async (route) => {
+                const request = route.request().postDataJSON()
+                requests.push(request)
+                if (requests.length === 1) {
+                    await release.promise
+                    return route.fulfill({ status: 500, json: {} })
+                }
+                if (request.component === 'settings.members.ada.links') {
+                    return route.fulfill({
+                        json: {
+                            result: null,
+                            state: {
+                                'members.ada.links': ['website', 'email'],
+                                'members.ada.links.email.name': 'Email',
+                            },
+                            nodes: {
+                                'settings.members.ada.links': repeater(
+                                    ['website', 'email'],
+                                    nested,
+                                ),
+                            },
+                        },
+                    })
+                }
+                return route.fulfill({
+                    json: {
+                        result: null,
+                        state: { members: [] },
+                        nodes: { 'settings.members': repeater([]) },
+                    },
+                })
+            },
+            {
+                component,
+                state: {
+                    members: ['ada'],
+                    'members.ada.name': 'Ada',
+                    'members.ada.links': ['website'],
+                    'members.ada.links.website.name': 'Website',
+                },
+            },
+        )
+        const removeParent = page.getByRole('button', {
+            name: 'Delete item 1 of members',
+            exact: true,
+        })
+        const links = page.getByRole('group', { name: 'Links', exact: true })
+        const addLink = links.getByRole('button', {
+            name: 'Add link',
+            exact: true,
+        })
+        await removeParent.click()
+        await expect.poll(() => requests.length).toBe(1)
+        await expect(addLink).toHaveAttribute('aria-disabled', 'true')
+        for (const action of await links
+            .getByRole('toolbar')
+            .getByRole('button')
+            .all()) {
+            await expect(action).toHaveAttribute('aria-disabled', 'true')
+        }
+        await addLink.press('Enter')
+        await links
+            .getByRole('button', {
+                name: 'Duplicate item 1 of links',
+                exact: true,
+            })
+            .press('Space')
+        release.resolve()
+        await expect(removeParent).toBeEnabled()
+        await expect(addLink).toBeEnabled()
+        await expect(page.getByRole('alert')).not.toBeEmpty()
+        await addLink.click()
+        await expect(links.getByRole('textbox')).toHaveCount(2)
+        await expect(links.getByRole('textbox').nth(1)).toHaveValue('Email')
+        await expect(links.getByRole('textbox').nth(1)).toBeFocused()
+        await expect(page.getByRole('alert')).toBeEmpty()
+        await removeParent.click()
+        await expect(links).toHaveCount(0)
+        await expect(page.getByRole('textbox')).toHaveCount(0)
+        await expect(
+            page.getByRole('button', { name: 'Add member', exact: true }),
+        ).toBeFocused()
+        assert.deepEqual(
+            requests.map((request) => [request.component, request.method]),
+            [
+                ['settings.members', 'delete'],
+                ['settings.members.ada.links', 'add'],
+                ['settings.members', 'delete'],
+            ],
+        )
+    },
+)

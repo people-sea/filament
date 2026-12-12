@@ -1,0 +1,330 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::future::Future;
+use std::sync::Arc;
+
+use laravel::validation::Rule;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::Context;
+use crate::expression::{Expression, Node};
+use crate::forms::{CallbackFuture, FormState};
+use crate::schema::Component;
+
+type UsingFn<T> = Arc<dyn Fn(Context) -> CallbackFuture<T> + Send + Sync>;
+type FromJson<T> = fn(Value) -> laravel::Result<T>;
+
+/// A setting of a component: a fixed value, a closure that works it out from the [`Context`]
+/// each time it's needed, or an [`Expression`] that both the server and the browser work out from the
+/// form's state. Every setter takes `impl Into<Prop<T>>`, so it takes any of the three:
+///
+/// ```no_run
+/// use filament::Context;
+/// use filament::expression::{state, when};
+/// use filament::props::Prop;
+///
+/// let fixed_stars: Prop<u8> = 5.into();
+/// let dynamic_stars: Prop<u8> = when(state("plan").is("pro"), 10, 5).into();
+/// let contextual_stars: Prop<u8> = Prop::from(|context: Context| async move {
+///     Ok(if context.get_string("plan").as_deref() == Some("pro") {
+///         10
+///     } else {
+///         5
+///     })
+/// });
+/// ```
+///
+/// A custom field keeps its settings in one, and sends it with
+/// [`Props::prop`](super::Props::prop), so the browser follows an `Expression`. A custom type of
+/// setting converts from its values with `impl From<MyType> for Prop<MyType>`, using
+/// [`Prop::fixed`], which also holds a value of a type that doesn't convert, such as an
+/// `Option` or a `Vec` of numbers.
+pub struct Prop<T>(Inner<T>);
+
+enum Inner<T> {
+    Fixed(T),
+    Using(UsingFn<T>),
+    Expression(Node, FromJson<T>),
+}
+
+impl<T: Clone + Send + 'static> Prop<T> {
+    /// A setting that is always `value`.
+    pub fn fixed(value: T) -> Self {
+        Self(Inner::Fixed(value))
+    }
+
+    /// The fixed value, or `None` for a closure or an [`Expression`], such as for a field's
+    /// [`Field::problems`](crate::forms::Field::problems), which run without a request.
+    pub fn value(&self) -> Option<&T> {
+        match &self.0 {
+            Inner::Fixed(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// Whether the setting is an [`Expression`], which the browser follows.
+    pub(crate) fn is_expression(&self) -> bool {
+        matches!(self.0, Inner::Expression(..))
+    }
+
+    /// The setting's [`Expression`] as the browser receives it, with state paths absolute for a
+    /// component in the container with the state path levels `container`, or `None`.
+    pub(crate) fn expression_at(&self, container: &[String]) -> Option<Value> {
+        match &self.0 {
+            Inner::Expression(node, _) => Some(node.absolute(container).to_json()),
+            _ => None,
+        }
+    }
+
+    /// The value for the request and the form's state in `context`. A closure gets its own copy
+    /// of the values, so what it sets is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns the closure's error.
+    pub async fn resolve(&self, context: &Context) -> laravel::Result<T> {
+        self.resolve_in(context, context.state()).await
+    }
+
+    /// The value for `state`. A closure gets its own copy of the state.
+    pub(crate) async fn resolve_in(
+        &self,
+        context: &Context,
+        state: &FormState,
+    ) -> laravel::Result<T> {
+        match &self.0 {
+            Inner::Fixed(value) => Ok(value.clone()),
+            Inner::Using(callback) => callback(context.with_state(state.snapshot())).await,
+            Inner::Expression(node, from_json) => from_json(node.evaluate(&context.sharing(state))),
+        }
+    }
+}
+
+impl Prop<String> {
+    /// The setting, with `fallback` when its text is blank (empty or only whitespace), for the
+    /// server and the browser alike, such as a repeater's add label that falls back to one made
+    /// from the field's label.
+    #[must_use]
+    pub fn or_if_blank(self, fallback: impl Into<String>) -> Self {
+        let fallback = fallback.into();
+        let or = move |text: String| {
+            if text.trim().is_empty() {
+                fallback.clone()
+            } else {
+                text
+            }
+        };
+
+        Self(match self.0 {
+            Inner::Fixed(text) => Inner::Fixed(or(text)),
+            Inner::Using(callback) => Inner::Using(Arc::new(move |context| {
+                let (text, or) = (callback(context), or.clone());
+                Box::pin(async move { text.await.map(or) })
+            })),
+            Inner::Expression(node, from_json) => Inner::Expression(
+                Node::or_if_blank(node, Value::String(or(String::new()))),
+                from_json,
+            ),
+        })
+    }
+}
+
+/// The opposite setting, for `visible()`.
+impl std::ops::Not for Prop<bool> {
+    type Output = Self;
+
+    fn not(self) -> Self {
+        Self(match self.0 {
+            Inner::Fixed(value) => Inner::Fixed(!value),
+            Inner::Using(callback) => Inner::Using(Arc::new(move |context| {
+                let shown = callback(context);
+                Box::pin(async move { shown.await.map(|shown| !shown) })
+            })),
+            Inner::Expression(node, from_json) => {
+                Inner::Expression(Node::Not(Box::new(node)), from_json)
+            }
+        })
+    }
+}
+
+impl<T, F, Fut> From<F> for Prop<T>
+where
+    T: Clone + Send + 'static,
+    F: Fn(Context) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = laravel::Result<T>> + Send + 'static,
+{
+    fn from(callback: F) -> Self {
+        Self(Inner::Using(Arc::new(move |context| {
+            Box::pin(callback(context))
+        })))
+    }
+}
+
+impl<T: DeserializeOwned, U: Into<T>> From<Expression<U>> for Prop<T> {
+    fn from(expression: Expression<U>) -> Self {
+        Self(Inner::Expression(expression.node, |value| {
+            serde_json::from_value(value).map_err(|error| {
+                laravel::Error::msg(format!(
+                    "an expression's value doesn't fit its setting: {error}"
+                ))
+            })
+        }))
+    }
+}
+
+macro_rules! fixed_props {
+    ($($type:ty),*) => {
+        $(
+            impl From<$type> for Prop<$type> {
+                fn from(value: $type) -> Self {
+                    Self::fixed(value)
+                }
+            }
+        )*
+    };
+}
+
+fixed_props!(
+    bool, char, String, u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, f32, f64,
+    Value
+);
+
+macro_rules! number_props {
+    ($($type:ty),*) => {
+        $(
+            impl From<$type> for Prop<Option<f64>> {
+                fn from(value: $type) -> Self {
+                    Self::fixed(Some(f64::from(value)))
+                }
+            }
+        )*
+        $(
+            impl From<$type> for Prop<f64> {
+                fn from(value: $type) -> Self {
+                    Self::fixed(f64::from(value))
+                }
+            }
+        )*
+    };
+}
+
+// Whole numbers that convert to an `f64` exactly, such as `min_value(1)`.
+number_props!(i8, i16, i32, u8, u16, u32);
+
+impl From<f64> for Prop<Option<f64>> {
+    fn from(value: f64) -> Self {
+        Self::fixed(Some(value))
+    }
+}
+
+impl From<Option<f64>> for Prop<Option<f64>> {
+    fn from(value: Option<f64>) -> Self {
+        Self::fixed(value)
+    }
+}
+
+impl From<&str> for Prop<String> {
+    fn from(value: &str) -> Self {
+        Self::fixed(value.to_owned())
+    }
+}
+
+impl From<&str> for Prop<Option<String>> {
+    fn from(value: &str) -> Self {
+        Self::fixed(Some(value.to_owned()))
+    }
+}
+
+impl From<String> for Prop<Option<String>> {
+    fn from(value: String) -> Self {
+        Self::fixed(Some(value))
+    }
+}
+
+impl From<Option<String>> for Prop<Option<String>> {
+    fn from(value: Option<String>) -> Self {
+        Self::fixed(value)
+    }
+}
+
+impl<C: Into<Component>> From<Vec<C>> for Prop<Vec<Component>> {
+    fn from(components: Vec<C>) -> Self {
+        Self::fixed(components.into_iter().map(Into::into).collect())
+    }
+}
+
+impl<C: Into<Component>, const N: usize> From<[C; N]> for Prop<Vec<Component>> {
+    fn from(components: [C; N]) -> Self {
+        Self::fixed(components.into_iter().map(Into::into).collect())
+    }
+}
+
+impl<R: Into<Rule>> From<Vec<R>> for Prop<Vec<Rule>> {
+    fn from(rules: Vec<R>) -> Self {
+        Self::fixed(rules.into_iter().map(Into::into).collect())
+    }
+}
+
+impl<R: Into<Rule>, const N: usize> From<[R; N]> for Prop<Vec<Rule>> {
+    fn from(rules: [R; N]) -> Self {
+        Self::fixed(rules.into_iter().map(Into::into).collect())
+    }
+}
+
+impl From<BTreeMap<String, String>> for Prop<BTreeMap<String, String>> {
+    fn from(forms: BTreeMap<String, String>) -> Self {
+        Self::fixed(forms)
+    }
+}
+
+impl<K: Into<String>, V: Into<String>, const N: usize> From<[(K, V); N]>
+    for Prop<BTreeMap<String, String>>
+{
+    fn from(forms: [(K, V); N]) -> Self {
+        Self::fixed(
+            forms
+                .into_iter()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect(),
+        )
+    }
+}
+
+impl From<Vec<&str>> for Prop<Vec<String>> {
+    fn from(values: Vec<&str>) -> Self {
+        Self::fixed(values.into_iter().map(str::to_owned).collect())
+    }
+}
+
+impl From<Vec<String>> for Prop<Vec<String>> {
+    fn from(values: Vec<String>) -> Self {
+        Self::fixed(values)
+    }
+}
+
+impl<S: Into<String>, const N: usize> From<[S; N]> for Prop<Vec<String>> {
+    fn from(values: [S; N]) -> Self {
+        Self::fixed(values.into_iter().map(Into::into).collect())
+    }
+}
+
+impl<T: Clone> Clone for Prop<T> {
+    fn clone(&self) -> Self {
+        Self(match &self.0 {
+            Inner::Fixed(value) => Inner::Fixed(value.clone()),
+            Inner::Using(callback) => Inner::Using(Arc::clone(callback)),
+            Inner::Expression(node, from_json) => Inner::Expression(node.clone(), *from_json),
+        })
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Prop<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Inner::Fixed(value) => value.fmt(formatter),
+            Inner::Using(_) => formatter.write_str("<callback>"),
+            Inner::Expression(node, _) => write!(formatter, "{}", node.to_json()),
+        }
+    }
+}

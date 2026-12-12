@@ -182,7 +182,7 @@ describe('basic validation', function (): void {
 });
 
 describe('string validation rules', function (): void {
-    test('the `in()` rule behaves the same as Laravel\'s', function (?string $input, array | Arrayable | string | Closure $allowed): void {
+    test("the `in()` rule behaves the same as Laravel's", function (?string $input, array | Arrayable | string | Closure $allowed): void {
         $filamentFails = [];
 
         $laravelFails = [];
@@ -232,9 +232,9 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => 'bar',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
-            'allowed' => fn () => 'bar',
+            'allowed' => fn (): string => 'bar',
         ],
         [
             'input' => 'foo',
@@ -260,7 +260,7 @@ describe('string validation rules', function (): void {
             'input' => null,
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => null,
             'allowed' => fn () => null,
         ],
@@ -276,7 +276,7 @@ describe('string validation rules', function (): void {
             'input' => '',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => '',
             'allowed' => fn () => null,
         ],
@@ -303,7 +303,7 @@ describe('string validation rules', function (): void {
             ->toBeEmpty();
     });
 
-    test('the `notIn()` rule behaves the same as Laravel\'s', function (?string $input, array | Arrayable | string | Closure $allowed): void {
+    test("the `notIn()` rule behaves the same as Laravel's", function (?string $input, array | Arrayable | string | Closure $allowed): void {
         $filamentFails = [];
 
         $laravelFails = [];
@@ -353,9 +353,9 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => 'bar',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
-            'allowed' => fn () => 'bar',
+            'allowed' => fn (): string => 'bar',
         ],
         [
             'input' => 'foo',
@@ -369,7 +369,7 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
             'allowed' => fn () => null,
         ],
@@ -385,7 +385,7 @@ describe('string validation rules', function (): void {
             'input' => null,
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => null,
             'allowed' => fn () => null,
         ],
@@ -401,7 +401,7 @@ describe('string validation rules', function (): void {
             'input' => '',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => '',
             'allowed' => fn () => null,
         ],
@@ -428,7 +428,7 @@ describe('string validation rules', function (): void {
             ->toBeEmpty();
     });
 
-    test('the `startsWith()` rule behaves the same as Laravel\'s', function (?string $input, array | Arrayable | string | Closure $allowed): void {
+    test("the `startsWith()` rule behaves the same as Laravel's", function (?string $input, array | Arrayable | string | Closure $allowed): void {
         $filamentFails = [];
 
         $laravelFails = [];
@@ -487,9 +487,9 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => 'bar',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
-            'allowed' => fn () => 'bar',
+            'allowed' => fn (): string => 'bar',
         ],
         [
             'input' => 'foo',
@@ -503,7 +503,7 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
             'allowed' => fn () => null,
         ],
@@ -519,7 +519,7 @@ describe('string validation rules', function (): void {
             'input' => null,
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => null,
             'allowed' => fn () => null,
         ],
@@ -535,7 +535,7 @@ describe('string validation rules', function (): void {
             'input' => '',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => '',
             'allowed' => fn () => null,
         ],
@@ -562,7 +562,7 @@ describe('string validation rules', function (): void {
             ->toBeEmpty();
     });
 
-    test('the `doesntStartWith()` rule behaves the same as Laravel\'s', function (?string $input, array | Arrayable | string | Closure $allowed): void {
+    test("the `doesntStartWith()` rule behaves the same as Laravel's", function (?string $input, array | Arrayable | string | Closure $allowed): void {
         $filamentFails = [];
 
         $laravelFails = [];
@@ -621,9 +621,9 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => 'bar',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
-            'allowed' => fn () => 'bar',
+            'allowed' => fn (): string => 'bar',
         ],
         [
             'input' => 'foo',
@@ -637,7 +637,7 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
             'allowed' => fn () => null,
         ],
@@ -653,7 +653,7 @@ describe('string validation rules', function (): void {
             'input' => null,
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => null,
             'allowed' => fn () => null,
         ],
@@ -669,7 +669,7 @@ describe('string validation rules', function (): void {
             'input' => '',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => '',
             'allowed' => fn () => null,
         ],
@@ -696,7 +696,7 @@ describe('string validation rules', function (): void {
             ->toBeEmpty();
     });
 
-    test('the `endsWith()` rule behaves the same as Laravel\'s', function (?string $input, array | Arrayable | string | Closure $allowed): void {
+    test("the `endsWith()` rule behaves the same as Laravel's", function (?string $input, array | Arrayable | string | Closure $allowed): void {
         $filamentFails = [];
 
         $laravelFails = [];
@@ -755,9 +755,9 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => 'bar',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
-            'allowed' => fn () => 'bar',
+            'allowed' => fn (): string => 'bar',
         ],
         [
             'input' => 'foo',
@@ -771,7 +771,7 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
             'allowed' => fn () => null,
         ],
@@ -787,7 +787,7 @@ describe('string validation rules', function (): void {
             'input' => null,
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => null,
             'allowed' => fn () => null,
         ],
@@ -803,7 +803,7 @@ describe('string validation rules', function (): void {
             'input' => '',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => '',
             'allowed' => fn () => null,
         ],
@@ -830,7 +830,7 @@ describe('string validation rules', function (): void {
             ->toBeEmpty();
     });
 
-    test('the `doesntEndWith()` rule behaves the same as Laravel\'s', function (?string $input, array | Arrayable | string | Closure $allowed): void {
+    test("the `doesntEndWith()` rule behaves the same as Laravel's", function (?string $input, array | Arrayable | string | Closure $allowed): void {
         $filamentFails = [];
 
         $laravelFails = [];
@@ -889,9 +889,9 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => 'bar',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
-            'allowed' => fn () => 'bar',
+            'allowed' => fn (): string => 'bar',
         ],
         [
             'input' => 'foo',
@@ -905,7 +905,7 @@ describe('string validation rules', function (): void {
             'input' => 'foo',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => 'foo',
             'allowed' => fn () => null,
         ],
@@ -921,7 +921,7 @@ describe('string validation rules', function (): void {
             'input' => null,
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => null,
             'allowed' => fn () => null,
         ],
@@ -937,7 +937,7 @@ describe('string validation rules', function (): void {
             'input' => '',
             'allowed' => '',
         ],
-        fn () => [
+        fn (): array => [
             'input' => '',
             'allowed' => fn () => null,
         ],

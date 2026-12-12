@@ -229,7 +229,7 @@ class RuleBuilder extends Builder
                 return true;
             }
 
-            if (! $this->getConstraint($type)) {
+            if (! $this->getConstraint($type) instanceof Constraint) {
                 return false;
             }
 

@@ -214,7 +214,7 @@ describe('validation', function (): void {
 
         $rules = $field->getValidationRules();
 
-        $stringRules = array_filter($rules, fn ($rule) => is_string($rule));
+        $stringRules = array_filter($rules, is_string(...));
         expect($stringRules)->not->toContain('mimetypes:image/png');
     });
 
@@ -2078,7 +2078,7 @@ describe('configuration', function (): void {
         it('includes `maxFiles` rule when `maxFiles()` is set', function (): void {
             $upload = FileUpload::make('files')->maxFiles(5);
             $rules = $upload->getValidationRules();
-            $stringRules = array_filter($rules, fn ($rule) => is_string($rule));
+            $stringRules = array_filter($rules, is_string(...));
 
             expect($stringRules)->toContain('max:5');
         });
@@ -2086,7 +2086,7 @@ describe('configuration', function (): void {
         it('includes `minFiles` rule when `minFiles()` is set', function (): void {
             $upload = FileUpload::make('files')->minFiles(2);
             $rules = $upload->getValidationRules();
-            $stringRules = array_filter($rules, fn ($rule) => is_string($rule));
+            $stringRules = array_filter($rules, is_string(...));
 
             expect($stringRules)->toContain('min:2');
         });
@@ -2094,7 +2094,7 @@ describe('configuration', function (): void {
         it('always includes `array` rule', function (): void {
             $upload = FileUpload::make('files');
             $rules = $upload->getValidationRules();
-            $stringRules = array_filter($rules, fn ($rule) => is_string($rule));
+            $stringRules = array_filter($rules, is_string(...));
 
             expect($stringRules)->toContain('array');
         });
@@ -2624,11 +2624,11 @@ describe('browser rendering', function (): void {
         $field = '[data-testid="attachment-upload"]';
 
         $page = visit('/file-upload-browser-test')
-            ->assertPresent("{$field} .filepond--root");
+            ->assertVisible("{$field} [data-testid=\"filepond\"]");
 
-        $page->script(<<<'JS'
+        $page->page()->evaluate(<<<'JS'
             (() => {
-                const field = document.querySelector('[data-testid="attachment-upload"] .filepond--root')
+                const field = document.querySelector('[data-testid="attachment-upload"] [data-testid="filepond"]')
                 const { left, top, width, height } = field.getBoundingClientRect()
                 const position = { clientX: left + (width / 2), clientY: top + (height / 2) }
                 const target = document.elementFromPoint(position.clientX, position.clientY)
@@ -2661,6 +2661,99 @@ describe('browser rendering', function (): void {
             ->assertNotPresent("{$field} fieldset:has(legend:text-is(\"pasted-image.txt\"))")
             ->assertScript("performance.getEntriesByType('resource').filter((entry) => entry.name.includes('/storage/')).length", 0)
             ->assertNoSmoke();
+    });
+
+    it('only gives pasted files to the upload that is focused or under the pointer', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        $attachments = '[data-testid="attachments-upload"]';
+        $cover = '[data-testid="cover-upload"]';
+
+        $page = visit('/file-upload-paste-browser-test')
+            ->assertVisible("{$cover} [data-testid=\"filepond\"]");
+
+        $page->page()->evaluate(<<<'JS'
+            window.pasteFiles = (...names) => {
+                const clipboardData = new DataTransfer()
+
+                for (const name of names) {
+                    clipboardData.items.add(new File(['Report'], name, { type: 'text/plain' }))
+                }
+
+                document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+            }
+            JS);
+
+        $attachmentsPond = $page->page()->locator("{$attachments} [data-testid=\"filepond\"]");
+        $attachmentsPond->hover();
+        $page->page()->evaluate("pasteFiles('pointed.txt')");
+        $page->page()->locator("{$attachments} fieldset:has(legend:text-is(\"pointed.txt\"))")->waitFor();
+        $page->assertNotPresent("{$cover} fieldset:has(legend:text-is(\"pointed.txt\"))");
+
+        $page->page()->locator('[data-testid="caption-input"]')->focus();
+        $page->page()->evaluate("pasteFiles('typing.txt')");
+
+        $page->page()->locator('.fi-header-heading')->click();
+        $page->page()->evaluate("pasteFiles('elsewhere.txt')");
+
+        $page->page()->locator("{$cover} .filepond--browser")->focus();
+        $page->page()->evaluate("pasteFiles('focused.txt')");
+        $page->page()->locator("{$cover} fieldset:has(legend:text-is(\"focused.txt\"))")->waitFor();
+
+        $page
+            ->assertNotPresent("{$attachments} fieldset:has(legend:text-is(\"focused.txt\"))")
+            ->assertNotPresent('fieldset:has(legend:text-is("typing.txt"))')
+            ->assertNotPresent('fieldset:has(legend:text-is("elsewhere.txt"))');
+
+        $page->page()->locator("{$cover} .filepond--browser")->focus();
+        $page->page()->evaluate(<<<'JS'
+            (async () => {
+                const canvas = document.createElement('canvas')
+                canvas.width = 20
+                canvas.height = 20
+
+                const image = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+                const clipboardData = new DataTransfer()
+                clipboardData.items.add(new File([image], 'photo.png', { type: 'image/png' }))
+
+                document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+            })()
+            JS);
+        $editButton = "{$cover} fieldset:has(legend:text-is(\"photo.png\")) .filepond--action-edit-item";
+        $page->page()->locator($editButton)->click();
+        $editor = $page->page()->locator("{$cover} [role=\"dialog\"]");
+        $editor->locator('img[src^="data:"]')->first()->waitFor(['state' => 'attached']);
+        $page->assertPresent("{$cover} [role=\"dialog\"]:focus-within");
+        $page->page()->evaluate("pasteFiles('while-editing.txt')");
+        $editor->getByRole('button', ['name' => 'Cancel', 'exact' => true])->click();
+        $editor->waitFor(['state' => 'hidden']);
+        $page->assertPresent("{$editButton}:focus");
+
+        $page->page()->locator("{$attachments} .filepond--browser")->focus();
+        $page->assertPresent("{$attachments}:focus-within");
+        $page->page()->evaluate("pasteFiles('after-editing.txt')");
+        $page->page()->locator("{$attachments} fieldset:has(legend:text-is(\"after-editing.txt\"))")->waitFor();
+
+        $page
+            ->assertPresent("{$cover} fieldset:has(legend:text-is(\"photo.png\"))")
+            ->assertNotPresent('fieldset:has(legend:text-is("while-editing.txt"))');
+
+        $page->page()->locator('.fi-header-heading')->click();
+        $attachmentsPond->hover();
+        $page->page()->evaluate("pasteFiles('over-limit.txt', 'also-over-limit.txt')");
+        $page->page()->evaluate("pasteFiles('fits.txt')");
+        $page->page()->locator("{$attachments} fieldset:has(legend:text-is(\"fits.txt\"))")->waitFor();
+
+        $page
+            ->assertNotPresent('fieldset:has(legend:text-is("over-limit.txt"))')
+            ->assertNotPresent('fieldset:has(legend:text-is("also-over-limit.txt"))');
+
+        $page->page()->locator('.fi-header-heading')->click();
+        $page->page()->evaluate("document.querySelector('[data-testid=\"attachments-upload\"]').style.display = 'none'");
+        $page->page()->evaluate("pasteFiles('only-shown.txt')");
+        $page->page()->locator("{$cover} fieldset:has(legend:text-is(\"only-shown.txt\"))")->waitFor();
+
+        $page->assertNoSmoke();
     });
 
     it('can remove a stored file through the Alpine scope', function (): void {
@@ -3462,6 +3555,7 @@ describe('`saveUploadedFile()` branches', function (): void {
     it('rejects custom file names outside the configured `directory()` before storing or moving', function (bool $moveFiles) use ($makeField, $makeTemporaryUploadedFile): void {
         $file = $makeTemporaryUploadedFile();
         $diskName = $moveFiles ? 'tmp-for-tests' : 'public';
+
         if (! $moveFiles) {
             Storage::fake($diskName);
         }
@@ -3485,6 +3579,7 @@ describe('`saveUploadedFile()` branches', function (): void {
     it('stores custom file names and normalized descendants beneath `directory()`', function (bool $moveFiles, bool $isRemote, ?string $directory, string $fileName, string $expectedPath) use ($makeField, $makeTemporaryUploadedFile): void {
         $file = $makeTemporaryUploadedFile(content: 'New document', isRemote: $isRemote);
         $diskName = $moveFiles ? 'tmp-for-tests' : 'public';
+
         if (! $moveFiles) {
             Storage::set($diskName, $isRemote ? FakeS3Disk::make() : Storage::fake($diskName));
         }

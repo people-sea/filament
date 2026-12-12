@@ -1,5 +1,5 @@
 {
-    "description": "Every setting that takes an expression renders its value from the state and sends the expression: a text input's helper text, placeholder, prefix, suffix, maximum length and whether it's revealable, a select's options, whether it's multiple and searchable, a repeater's add label, falling back to its default when the expression gives a blank one, a section's heading and description, and a text's content inside a repeater's item. On the server, the maximum length and the options validate from the expression's value, `submitted()`, `submitted_when_hidden()` and `visible()` follow theirs, and `renders_only_itself()` from an expression renders only the field when it's true.",
+    "description": "Every setting that takes an expression renders its value from the state and sends the expression: a text input's helper text, placeholder, prefix, suffix, maximum length, datalist and whether it's revealable, a select's options, whether it's multiple and searchable, a repeater's add label, falling back to its default when the expression gives a blank one, a section's heading and description, and a text's content inside a repeater's item. On the server, the maximum length and the options validate from the expression's value, `submitted()`, `submitted_when_hidden()` and `visible()` follow theirs, and `renders_only_itself()` from an expression renders only the field when it's true.",
     "steps": [
         {
             "request": {
@@ -41,17 +41,24 @@
                                             "seen": "",
                                             "text": ""
                                         },
-                                        "submitLabel": "Save"
+                                        "submitActionLabel": "Save"
                                     },
                                     "schema": [
                                         {
                                             "key": "everything.mode",
                                             "props": {
+                                                "copyable": false,
+                                                "copyMessage": "Copied!",
+                                                "copyMessageDuration": 2000,
+                                                "datalist": [],
                                                 "disabled": false,
                                                 "helperText": null,
                                                 "label": "Mode",
                                                 "live": null,
                                                 "maxLength": null,
+                                                "minValue": null,
+                                                "maxValue": null,
+                                                "step": 1,
                                                 "name": "mode",
                                                 "placeholder": null,
                                                 "prefix": null,
@@ -64,6 +71,26 @@
                                         },
                                         {
                                             "expressions": {
+                                                "datalist": {
+                                                    "if": [
+                                                        {
+                                                            "eq": [
+                                                                {
+                                                                    "state": "mode"
+                                                                },
+                                                                {
+                                                                    "value": "on"
+                                                                }
+                                                            ]
+                                                        },
+                                                        {
+                                                            "value": ["On"]
+                                                        },
+                                                        {
+                                                            "value": ["Off"]
+                                                        }
+                                                    ]
+                                                },
                                                 "helperText": {
                                                     "if": [
                                                         {
@@ -187,11 +214,18 @@
                                             },
                                             "key": "everything.text",
                                             "props": {
+                                                "copyable": false,
+                                                "copyMessage": "Copied!",
+                                                "copyMessageDuration": 2000,
+                                                "datalist": ["Off"],
                                                 "disabled": false,
                                                 "helperText": "Help off",
                                                 "label": "Text",
                                                 "live": null,
                                                 "maxLength": null,
+                                                "minValue": null,
+                                                "maxValue": null,
+                                                "step": 1,
                                                 "name": "text",
                                                 "placeholder": null,
                                                 "prefix": null,
@@ -253,7 +287,21 @@
                                                 "placeholder": null,
                                                 "required": false,
                                                 "searchable": false,
-                                                "searchesServer": false
+                                                "searchesServer": false,
+                                                "searchDebounce": 300,
+                                                "optionsLimit": null,
+                                                "caseSensitiveSearch": false,
+                                                "clearable": true,
+                                                "noOptionsMessage": null,
+                                                "noSearchResultsMessage": null,
+                                                "searchPrompt": null,
+                                                "searchingMessage": null,
+                                                "searchFailedMessage": null,
+                                                "searchResultsMessage": null,
+                                                "searchPlaceholder": null,
+                                                "searchInputLabel": null,
+                                                "removeOptionActionLabel": null,
+                                                "clearActionLabel": null
                                             },
                                             "type": "select"
                                         },
@@ -318,13 +366,27 @@
                                                 "placeholder": null,
                                                 "required": false,
                                                 "searchable": false,
-                                                "searchesServer": false
+                                                "searchesServer": false,
+                                                "searchDebounce": 300,
+                                                "optionsLimit": null,
+                                                "caseSensitiveSearch": false,
+                                                "clearable": true,
+                                                "noOptionsMessage": null,
+                                                "noSearchResultsMessage": null,
+                                                "searchPrompt": null,
+                                                "searchingMessage": null,
+                                                "searchFailedMessage": null,
+                                                "searchResultsMessage": null,
+                                                "searchPlaceholder": null,
+                                                "searchInputLabel": null,
+                                                "removeOptionActionLabel": null,
+                                                "clearActionLabel": null
                                             },
                                             "type": "select"
                                         },
                                         {
                                             "expressions": {
-                                                "addLabel": {
+                                                "addActionLabel": {
                                                     "if": [
                                                         {
                                                             "filled": {
@@ -376,12 +438,18 @@
                                             },
                                             "key": "everything.rows",
                                             "props": {
-                                                "addLabel": "Add to rows",
+                                                "addActionLabel": "Add to rows",
+                                                "addActionAlignment": "start",
+                                                "simple": false,
+                                                "addBetween": false,
+                                                "addBetweenActionLabel": "Insert between",
+                                                "addable": true,
                                                 "disabled": false,
                                                 "helperText": null,
                                                 "label": "Rows",
                                                 "live": null,
                                                 "name": "rows",
+                                                "reorderable": true,
                                                 "required": false
                                             },
                                             "type": "repeater"
@@ -439,11 +507,18 @@
                                         {
                                             "key": "everything.quiet",
                                             "props": {
+                                                "copyable": false,
+                                                "copyMessage": "Copied!",
+                                                "copyMessageDuration": 2000,
+                                                "datalist": [],
                                                 "disabled": false,
                                                 "helperText": null,
                                                 "label": "Quiet",
                                                 "live": null,
                                                 "maxLength": null,
+                                                "minValue": null,
+                                                "maxValue": null,
+                                                "step": 1,
                                                 "name": "quiet",
                                                 "placeholder": null,
                                                 "prefix": null,
@@ -467,11 +542,18 @@
                                             },
                                             "key": "everything.ghost",
                                             "props": {
+                                                "copyable": false,
+                                                "copyMessage": "Copied!",
+                                                "copyMessageDuration": 2000,
+                                                "datalist": [],
                                                 "disabled": false,
                                                 "helperText": null,
                                                 "label": "Ghost",
                                                 "live": null,
                                                 "maxLength": null,
+                                                "minValue": null,
+                                                "maxValue": null,
+                                                "step": 1,
                                                 "name": "ghost",
                                                 "placeholder": null,
                                                 "prefix": null,
@@ -485,6 +567,10 @@
                                         {
                                             "key": "everything.own",
                                             "props": {
+                                                "copyable": false,
+                                                "copyMessage": "Copied!",
+                                                "copyMessageDuration": 2000,
+                                                "datalist": [],
                                                 "disabled": false,
                                                 "helperText": null,
                                                 "label": "Own",
@@ -493,6 +579,9 @@
                                                     "onBlur": false
                                                 },
                                                 "maxLength": null,
+                                                "minValue": null,
+                                                "maxValue": null,
+                                                "step": 1,
                                                 "name": "own",
                                                 "placeholder": null,
                                                 "prefix": null,
@@ -518,11 +607,18 @@
                                             },
                                             "key": "everything.seen",
                                             "props": {
+                                                "copyable": false,
+                                                "copyMessage": "Copied!",
+                                                "copyMessageDuration": 2000,
+                                                "datalist": [],
                                                 "disabled": false,
                                                 "helperText": null,
                                                 "label": "Seen",
                                                 "live": null,
                                                 "maxLength": null,
+                                                "minValue": null,
+                                                "maxValue": null,
+                                                "step": 1,
                                                 "name": "seen",
                                                 "placeholder": null,
                                                 "prefix": null,
@@ -536,6 +632,10 @@
                                         {
                                             "key": "everything.received",
                                             "props": {
+                                                "color": "gray",
+                                                "size": null,
+                                                "weight": null,
+                                                "badge": false,
                                                 "content": "Nothing received"
                                             },
                                             "type": "text"
@@ -555,7 +655,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "everything",
                     "method": "afterStateUpdated",
@@ -587,7 +687,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "everything",
                     "method": "afterStateUpdated",
@@ -616,7 +716,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "everything",
                     "method": "afterStateUpdated",
@@ -650,7 +750,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "everything.rows",
                     "method": "add",
@@ -681,7 +781,7 @@
                             "$etc": true,
                             "props": {
                                 "$etc": true,
-                                "addLabel": "Add to rows"
+                                "addActionLabel": "Add to rows"
                             },
                             "schema": [
                                 {
@@ -695,6 +795,10 @@
                                             "$etc": true,
                                             "type": "text",
                                             "props": {
+                                                "color": "gray",
+                                                "size": null,
+                                                "weight": null,
+                                                "badge": false,
                                                 "content": "Row off"
                                             }
                                         }
@@ -710,7 +814,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "everything.rows",
                     "method": "add",
@@ -741,7 +845,7 @@
                             "$etc": true,
                             "props": {
                                 "$etc": true,
-                                "addLabel": "Add row"
+                                "addActionLabel": "Add row"
                             },
                             "schema": [
                                 {
@@ -755,6 +859,10 @@
                                             "$etc": true,
                                             "type": "text",
                                             "props": {
+                                                "color": "gray",
+                                                "size": null,
+                                                "weight": null,
+                                                "badge": false,
                                                 "content": "Row on"
                                             }
                                         }
@@ -770,7 +878,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "everything",
                     "method": "submit",
@@ -808,6 +916,10 @@
                                 "type": "text",
                                 "key": "everything.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "flex: null, ghost: \"g\", mode: null, own: null, pick: \"off\", rows.0: {}, text: \"long text\""
                                 }
                             }
@@ -819,7 +931,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "everything",
                     "method": "submit",
@@ -854,7 +966,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "everything",
                     "method": "submit",
@@ -892,6 +1004,10 @@
                                 "type": "text",
                                 "key": "everything.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "flex.0: \"a\", ghost: \"g\", mode: \"on\", own: null, pick: \"on\", quiet: \"q\", rows.0: {}, seen: \"s\", text: \"ab\""
                                 }
                             }

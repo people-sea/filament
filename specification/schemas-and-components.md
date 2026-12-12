@@ -10,6 +10,8 @@ Schemas compose Filament's UI. This document covers their composition, extensibi
 
 A **schema** composes the UI from layout components, editable fields, read-only entries, tables, and action controls. These components can appear together. Shared application behavior remains in [reads](reading-data.md) and [actions](actions.md).
 
+A schema configures the layout of its immediate components, including responsive columns, without introducing a form-state, binding, execution or persistence boundary. Nested schemas configure their layout independently. A repeated item's schema arranges the components inside that item, not the list of items.
+
 A table retains its own configuration and behavior when used as a schema component. An action's UI representation participates in schema composition without making its shared execution depend on a schema.
 
 Forms and infolists are uses of this composition system, rather than incompatible systems with separate sets of permitted components. For example, one schema may combine delivery-address fields, a read-only payment summary, and a refund action.
@@ -71,7 +73,7 @@ This is the UI use of [dynamic configuration](README.md#dynamic-configuration): 
 | Timing | Each field can choose when its changes are reacted to, such as immediately, after typing pauses, or when the user leaves the field. Submission runs any pending reactions first, so none are missed. |
 | Container reactions | A section, repeater, or other container can react to changes inside it. It reacts after the fields inside it, so it sees their results; for example, a repeater can total its line items. |
 | Changing structure | State can determine which components a schema contains, not only whether they are visible. For example, choosing a company or a person can show different details. A component that is no longer part of the schema takes its value out of the form's state, so the value is not submitted. |
-| Preserving input | Responses to the user's own changes and submissions do not overwrite edits made while waiting, an outdated response never replaces a newer one, and a failed request loses no input. Live updates from elsewhere follow the [live-editing guarantees](collaboration-and-agents.md#live-editing-guarantees). |
+| Preserving input | Responses to the user's own changes and submissions do not overwrite edits made while waiting, an outdated response never replaces a newer one, and a failed request loses no input. For safety, when saving changes how a list's items are identified, edits made meanwhile inside that list are dropped rather than risk landing on a different item. A response that replaces an item's underlying record likewise drops concurrent edits inside that item. Live updates from elsewhere follow the [live-editing guarantees](collaboration-and-agents.md#live-editing-guarantees). |
 
 Reactions may run more than once, so lasting side effects belong in submission or actions.
 
@@ -107,6 +109,8 @@ These are independently usable UI building blocks. They should support models wi
 
 A form can edit a record, collect table filters, or support an authentication page. Its existence does not imply that anything will be persisted.
 
+When a form opts into model persistence, its fields infer their model attributes without a separate mapping declaration. Applications can override the inferred attribute. A field excluded from submission can still load an existing value and participate in validation, but does not write that value. Persistence accepts only the declared, submitted fields, never arbitrary input from the browser.
+
 Validation of UI input stays with the components collecting it. The UI layer transforms the collected values and maps them into the action's input object. Component field names and validation need not match that object's fields and types.
 
 Input mapping must preserve convenient component configuration without requiring duplicate declarations or leaving rules disconnected from their fields. Shared definitions should be reusable where appropriate, not mandatory when representations differ.
@@ -130,7 +134,7 @@ A form's **state** is the data its fields hold while the user works.
 | Concern | Requirement |
 | --- | --- |
 | Nesting | Containers can nest the state of the fields inside them. |
-| Repeated items | Each item keeps its identity when items are added, removed, duplicated, or reordered, so its values, errors, and reactions stay together. Submission receives the items in order. |
+| Repeated items | Each item keeps its identity when items are added, inserted between others, removed, duplicated, or reordered, so its values, errors, and reactions stay together. Applications can prevent each of these changes for the whole list or for individual items while their fields stay editable, and the server checks this again for every change. Submission receives the items in order. A list whose items each hold one field shows each beside its actions where space allows and fills and submits as a flat list of that field's values. |
 | Relative access | Logic inside a repeated item or other container reads and writes values relative to it, so one item schema works at any position. |
 | Trusted values | A request cannot add values for fields the current state does not contain, or change a disabled field's value, even when that field is opted into submission. This complements [write access](actions.md#write-access) checks rather than replacing them. |
 
@@ -157,6 +161,10 @@ Forms must support configurable binding to related data:
 | Edit related details | Load and save address fields within a nested section. |
 
 Conventional relationships integrate with the host framework without custom loading or saving plumbing, while remaining customizable. Writes retain shared authorization and application rules rather than becoming a UI-only persistence shortcut.
+
+Relationship configuration belongs to the component editing that relationship, so applications do not maintain a second copy of the form's structure. Related-item identity is preserved automatically and remains separate from an item's presentation identity. Related records are scoped to their owner. Permission to read the form's main record covers reading its configured owned relationships; permission to persist that main record covers creating, updating and deleting them. A denied main-record write prevents all related writes, including custom saving behavior. Applications can add relationship-specific authorization and customize persistence, but cannot bypass the main-record check. Model policies are not discovered automatically.
+
+An application can condition whether a singular related record should exist when its layout's data is submitted. A true result creates or updates the owned record; a false result skips creation or deletes the existing record. This does not suppress loading, change visibility or bypass validation and authorization. An excluded relationship remains unchanged. Related writes and configured deletions are atomic with the parent write, so a denied deletion cannot leave a partially saved form.
 
 This does not require a relation manager, nested resource, particular ORM relationship class, or database layout.
 

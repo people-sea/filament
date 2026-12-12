@@ -1,3 +1,4 @@
+import { matchRanges } from '@ui-sdk/core/text-match'
 import { useAsyncOptions } from '@ui-sdk/react/async-options'
 import {
     Field,
@@ -22,6 +23,7 @@ import {
 } from '@ui-sdk/react/combobox'
 import {
     Select as SelectRoot,
+    SelectClear,
     SelectContent,
     SelectEmpty,
     SelectInput,
@@ -35,7 +37,13 @@ import {
 } from '@ui-sdk/react/select'
 import { useEffect, useRef, useState } from 'react'
 
-import type { SelectFieldProps, SelectOption } from '../core/contract'
+import type {
+    FormValue,
+    SelectFieldProps,
+    SelectOption,
+    SelectPluralMessage,
+} from '../core/contract'
+import { ownValue } from '../core/object'
 import { useComponentMethod, useField } from './component-methods'
 
 export interface SelectProps {
@@ -48,7 +56,7 @@ export interface SelectProps {
     /** The ID of the error, which describes the control while it shows. */
     errorId?: string
     options?: SelectOption[]
-    /** Labels of chosen values that aren't in `options`, such as earlier search results. */
+    /** Resolved labels of chosen values, including those outside the current search results. */
     optionLabels?: Record<string, string>
     /** The chosen value, or values with `multiple`. Pass it to control the select. */
     value?: string | string[] | null
@@ -57,14 +65,45 @@ export interface SelectProps {
     multiple?: boolean
     /** Lets the user filter the options by typing. */
     searchable?: boolean
-    /** Loads the options that match what the user types, instead of filtering `options`. */
+    /**
+     * Loads the options that match what the user types, instead of filtering
+     * `options`, which then show until the user types.
+     */
     search?: (query: string, signal: AbortSignal) => Promise<SelectOption[]>
+    /** How long typing must pause before `search` runs, in milliseconds, as the select mounts. Defaults to 300. */
+    searchDebounce?: number
+    /** The most matching options the list shows while the user can filter it. */
+    optionsLimit?: number | null
+    /** Whether filtering `options` matches letter case instead of using the default language-aware search. */
+    caseSensitiveSearch?: boolean
     placeholder?: string
     helperText?: string
     /** The validation message from the server. */
     error?: string
     required?: boolean
     disabled?: boolean
+    /** Shows a button that returns a single select to nothing chosen. Defaults to `true`. */
+    clearable?: boolean
+    /** Shown when the select has no options. */
+    noOptionsMessage?: string | null
+    /** Shown when no option matches the search. */
+    noSearchResultsMessage?: string | null
+    /** Shown before the user types when there are no initial options. */
+    searchPrompt?: string | null
+    /** Shown while a search loads. */
+    searchingMessage?: string | null
+    /** Shown when a search fails. */
+    searchFailedMessage?: string | null
+    /** The number of a search's results, by plural category, with `:count`. */
+    searchResultsMessage?: SelectPluralMessage | null
+    /** The search field's placeholder. */
+    searchPlaceholder?: string | null
+    /** The search field's accessible label, with `:label` for the field's label. */
+    searchInputLabel?: string | null
+    /** The accessible label of a chosen option's remove button, with `:label` for the option's label. */
+    removeOptionActionLabel?: string | null
+    /** The accessible label of the clear button, with `:label` for the field's label. */
+    clearActionLabel?: string | null
 }
 
 export function Select({
@@ -81,29 +120,71 @@ export function Select({
     multiple = false,
     searchable = false,
     search,
+    searchDebounce = 300,
+    optionsLimit,
+    caseSensitiveSearch = false,
     placeholder,
     helperText,
     error,
     required,
     disabled,
+    clearable = true,
+    noOptionsMessage,
+    noSearchResultsMessage,
+    searchPrompt,
+    searchingMessage,
+    searchFailedMessage,
+    searchResultsMessage,
+    searchPlaceholder,
+    searchInputLabel,
+    removeOptionActionLabel,
+    clearActionLabel,
 }: SelectProps) {
     const results = useAsyncOptions<SelectOption>(
         (query, { signal }) =>
             search ? search(query, signal) : Promise.resolve([]),
-        { debounce: 300 },
+        {
+            debounce:
+                Number.isFinite(searchDebounce) && searchDebounce >= 0
+                    ? searchDebounce
+                    : 300,
+            minLength: 1,
+        },
     )
+    const [query, setQuery] = useState('')
+    // Switching between a select and a combobox mounts a fresh search input.
+    useEffect(() => {
+        setQuery('')
+    }, [multiple])
+    const remoteQuery = search ? query : ''
+    useEffect(() => {
+        results.setQuery(remoteQuery)
+    }, [remoteQuery])
     // Remembers the labels of options the user chose, which a new search may not include.
     const [chosenLabels, setChosenLabels] = useState<Record<string, string>>({})
     // Whether an uncontrolled multiple select has chosen values, to hide the placeholder.
     const [hasDefaultChoices, setHasDefaultChoices] = useState(
-        [defaultValue ?? []].flat().length > 0,
+        Boolean(toList(defaultValue)?.length),
     )
     const hasChoices =
-        value === undefined
-            ? hasDefaultChoices
-            : [value ?? []].flat().length > 0
-    const items = search ? results.items : options
-    // The server's labels come last, so they replace remembered ones when it sends new ones.
+        value === undefined ? hasDefaultChoices : Boolean(toList(value)?.length)
+    // A multiple select always filters as the user types in it.
+    const filterable = searchable || multiple || search !== undefined
+    const matches = search
+        ? query.trim()
+            ? results.items
+            : options
+        : filterable
+          ? matchOptions(options, query, caseSensitiveSearch)
+          : options
+    const items =
+        filterable &&
+        optionsLimit != null &&
+        Number.isInteger(optionsLimit) &&
+        optionsLimit > 0
+            ? matches.slice(0, optionsLimit)
+            : matches
+    // Local options can change in the browser independently of the last server response.
     const labels: Record<string, string> = {
         ...chosenLabels,
         ...optionLabels,
@@ -111,10 +192,12 @@ export function Select({
             options.map((option) => [option.value, option.label]),
         ),
     }
+    const selectedLabel = (chosen: string, fallback: string) =>
+        search ? (ownValue(optionLabels, chosen) ?? fallback) : fallback
     const root = {
         items,
         required,
-        itemToLabel: (chosen: string) => labels[chosen] ?? chosen,
+        itemToLabel: (chosen: string) => ownValue(labels, chosen) ?? chosen,
         onValueChange: (next: string | string[] | null) => {
             const chosen = [next ?? []].flat()
 
@@ -129,11 +212,16 @@ export function Select({
             }))
             onValueChange?.(next)
         },
-        ...(search && {
-            filter: false as const,
-            status: results.status,
-            onQueryChange: (query: string) => results.setQuery(query),
-        }),
+        // The select matches and limits the options itself, and a server
+        // search matches its own.
+        filter: false as const,
+        status: search ? results.status : undefined,
+        onQueryChange: (next: string, details?: { composing?: boolean }) => {
+            // Text an input method is still composing keeps the current matches.
+            if (!details?.composing) {
+                setQuery(next)
+            }
+        },
     }
     const messages = (
         empty: typeof SelectEmpty | typeof ComboboxEmpty,
@@ -146,21 +234,32 @@ export function Select({
             <>
                 <Empty className="fi-select-input-message">
                     {(state) =>
-                        !state.empty || state.loading
+                        !state.empty ||
+                        state.loading ||
+                        (search && results.status === 'error')
                             ? null
                             : search && !state.query
-                              ? 'Start typing to search.'
-                              : 'No options match your search.'
+                              ? searchPrompt || 'Start typing to search.'
+                              : state.query
+                                ? noSearchResultsMessage ||
+                                  'No options match your search.'
+                                : noOptionsMessage || 'No options available.'
                     }
                 </Empty>
                 {search && (
                     <Status className="fi-select-input-message">
                         {(state) =>
                             state.loading
-                                ? 'Searching…'
+                                ? searchingMessage || 'Searching…'
                                 : results.status === 'error'
-                                  ? 'The search failed. Try again.'
-                                  : null
+                                  ? searchFailedMessage ||
+                                    'The search failed. Try again.'
+                                  : state.count > 0
+                                    ? countMessage(
+                                          searchResultsMessage,
+                                          state.count,
+                                      )
+                                    : null
                         }
                     </Status>
                 )}
@@ -188,24 +287,38 @@ export function Select({
                         <ComboboxValue>
                             {(state) =>
                                 (state.value as string[]).map(
-                                    (chosen, index) => (
-                                        <ComboboxChip
-                                            key={chosen}
-                                            value={chosen}
-                                            className="fi-badge"
-                                        >
-                                            {state.labels[index]}
-                                            <ComboboxChipRemove
-                                                className="fi-badge-delete-btn"
-                                                aria-label={`Remove ${state.labels[index]}`}
+                                    (chosen, index) => {
+                                        const chosenLabel = selectedLabel(
+                                            chosen,
+                                            state.labels[index],
+                                        )
+                                        return (
+                                            <ComboboxChip
+                                                key={chosen}
+                                                value={chosen}
+                                                aria-label={chosenLabel}
+                                                className="fi-badge"
                                             >
-                                                <span
-                                                    className="fi-badge-delete-btn-icon"
-                                                    aria-hidden="true"
-                                                />
-                                            </ComboboxChipRemove>
-                                        </ComboboxChip>
-                                    ),
+                                                {chosenLabel}
+                                                <ComboboxChipRemove
+                                                    className="fi-badge-delete-btn"
+                                                    aria-label={
+                                                        removeOptionActionLabel
+                                                            ? fill(
+                                                                  removeOptionActionLabel,
+                                                                  chosenLabel,
+                                                              )
+                                                            : `Remove ${chosenLabel}`
+                                                    }
+                                                >
+                                                    <span
+                                                        className="fi-badge-delete-btn-icon"
+                                                        aria-hidden="true"
+                                                    />
+                                                </ComboboxChipRemove>
+                                            </ComboboxChip>
+                                        )
+                                    },
                                 )
                             }
                         </ComboboxValue>
@@ -246,15 +359,45 @@ export function Select({
                     defaultValue={toSingle(defaultValue)}
                     placeholder={placeholder}
                 >
-                    <SelectTrigger id={id} className="fi-select-input-btn">
-                        <SelectValue className="fi-select-input-value-ctn" />
-                    </SelectTrigger>
+                    <div className="fi-select-input-ctn">
+                        <SelectTrigger id={id} className="fi-select-input-btn">
+                            <SelectValue className="fi-select-input-value-ctn">
+                                {(state) =>
+                                    state.placeholder
+                                        ? placeholder
+                                        : selectedLabel(
+                                              state.value as string,
+                                              state.label,
+                                          )
+                                }
+                            </SelectValue>
+                        </SelectTrigger>
+                        {clearable && (
+                            <SelectClear
+                                className="fi-select-input-clear-btn"
+                                aria-label={
+                                    clearActionLabel
+                                        ? fill(clearActionLabel, label)
+                                        : `Clear ${label.toLowerCase()}`
+                                }
+                            >
+                                <span
+                                    className="fi-select-input-clear-btn-icon"
+                                    aria-hidden="true"
+                                />
+                            </SelectClear>
+                        )}
+                    </div>
                     <SelectContent className="fi-dropdown-panel">
                         {(searchable || search) && (
                             <SelectInput
                                 className="fi-select-input-search-ctn"
-                                aria-label={`Search ${label.toLowerCase()}`}
-                                placeholder="Search…"
+                                aria-label={
+                                    searchInputLabel
+                                        ? fill(searchInputLabel, label)
+                                        : `Search ${label.toLowerCase()}`
+                                }
+                                placeholder={searchPlaceholder || 'Search…'}
                             />
                         )}
                         <SelectList className="fi-select-input-options-ctn">
@@ -302,14 +445,101 @@ export function Select({
     )
 }
 
+function matchOptions(
+    options: SelectOption[],
+    query: string,
+    caseSensitive: boolean,
+) {
+    const search = query.trim()
+
+    if (!search) {
+        return options
+    }
+
+    if (!caseSensitive) {
+        return options.filter(
+            (option) =>
+                matchRanges(option.label, search, 'contains').length > 0,
+        )
+    }
+
+    const stripAccents = (text: string) =>
+        text.normalize('NFD').replace(/\p{M}/gu, '')
+    const needle = stripAccents(search)
+
+    return options.filter((option) =>
+        stripAccents(option.label).includes(needle),
+    )
+}
+
+function fill(message: string, label: string) {
+    return message.replaceAll(':label', () => label)
+}
+
+function countMessage(
+    message: SelectPluralMessage | null | undefined,
+    count: number,
+) {
+    // English fallback text keeps English plural rules on translated pages too.
+    const english = `${new Intl.NumberFormat('en').format(count)} ${count === 1 ? 'result' : 'results'}`
+
+    if (!message || Object.keys(message).length === 0) {
+        return english
+    }
+
+    let category: Intl.LDMLPluralRule = 'other'
+    let formattedCount = String(count)
+    try {
+        const locale = (
+            message.locale ||
+            document.documentElement.lang ||
+            'en'
+        ).replaceAll('_', '-')
+
+        // Unsupported locales must not silently use the browser's own language.
+        if (Intl.PluralRules.supportedLocalesOf(locale).length > 0) {
+            category = new Intl.PluralRules(locale).select(count)
+            formattedCount = new Intl.NumberFormat(locale).format(count)
+        }
+    } catch {
+        // Invalid locale tags use `other` and unformatted digits.
+    }
+
+    const form = message[category] ?? message.other
+
+    return form === undefined
+        ? english
+        : form.replaceAll(':count', () => formattedCount)
+}
+
 /** A multiple select's value: `undefined` stays uncontrolled. */
 function toList(value: string | string[] | null | undefined) {
-    return value === undefined ? undefined : [value ?? []].flat()
+    if (value === undefined || Array.isArray(value)) {
+        return value
+    }
+
+    return value ? [value] : []
 }
 
 /** A single select's value: `undefined` stays uncontrolled. */
 function toSingle(value: string | string[] | null | undefined) {
     return Array.isArray(value) ? (value[0] ?? null) : value
+}
+
+/** A newly visible select may inherit another field's representation. */
+export function convertSelectValue(
+    _previous: SelectFieldProps,
+    next: SelectFieldProps,
+    value: FormValue,
+): FormValue {
+    if (next.multiple && (typeof value === 'string' || value === null)) {
+        return toList(value)!
+    }
+    if (!next.multiple && Array.isArray(value)) {
+        return value[0] ?? null
+    }
+
+    return value
 }
 
 /**
@@ -346,8 +576,7 @@ export function SelectField({
 
     // When the form renders again with other options, drop chosen values that
     // they don't include, as the user's own change, so the server hears of it.
-    // A select that searches the server has none, and a disabled one keeps its
-    // value on the server anyway.
+    // Initial remote options aren't exhaustive, and a disabled field keeps its value.
     useEffect(() => {
         if (
             optionValues === renderedOptions.current ||

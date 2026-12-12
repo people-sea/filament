@@ -492,7 +492,7 @@ describe('processing item limits', function (): void {
         $entry = RepeatableEntry::make('items')
             ->state($state)
             ->maxItemsForProcessing(2)
-            ->schema(static fn () => throw new RuntimeException('Item schemas must not be evaluated.'));
+            ->schema(static fn (): never => throw new RuntimeException('Item schemas must not be evaluated.'));
 
         Schema::make(Livewire::make())->components([$entry])->getComponents();
 
@@ -677,7 +677,7 @@ describe('relationships', function (): void {
             ->assertSeeText('Post B');
     });
 
-    it('does not render a related record\'s row after an `Action` deletes it, without a page refresh', function (): void {
+    it("does not render a related record's row after an `Action` deletes it, without a page refresh", function (): void {
         $user = User::factory()
             ->has(Post::factory()->count(2)->sequence(
                 ['title' => 'Delete me without a refresh'],
@@ -743,7 +743,7 @@ describe('relationships', function (): void {
             ->and($second->fresh()->trashed())->toBeTrue();
     });
 
-    it('keeps each item\'s actions bound to its own record when the page re-renders or another item\'s action is refused', function (string $placement, string $keySuffix = '.title'): void {
+    it("keeps each item's actions bound to its own record when the page re-renders or another item's action is refused", function (string $placement, string $keySuffix = '.title'): void {
         $user = User::factory()
             ->has(Post::factory()->count(2)->sequence(
                 ['title' => 'Public', 'content' => 'Public body'],

@@ -4,7 +4,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "liveness",
                     "method": "afterStateUpdated",
@@ -19,7 +19,15 @@
                         "both": "",
                         "zero": "",
                         "shown": "x",
-                        "inside": ""
+                        "inside": "",
+                        "reset": "",
+                        "blur_then_debounce": "",
+                        "debounce_then_blur": "",
+                        "disabled": "",
+                        "reenabled": "",
+                        "callback_replaced": "",
+                        "dynamic": "",
+                        "minimum": ""
                     }
                 }
             },
@@ -37,7 +45,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "liveness",
                     "method": "afterStateUpdated",
@@ -52,7 +60,15 @@
                         "both": "",
                         "zero": "",
                         "shown": "x",
-                        "inside": ""
+                        "inside": "",
+                        "reset": "",
+                        "blur_then_debounce": "",
+                        "debounce_then_blur": "",
+                        "disabled": "",
+                        "reenabled": "",
+                        "callback_replaced": "",
+                        "dynamic": "",
+                        "minimum": ""
                     }
                 }
             },

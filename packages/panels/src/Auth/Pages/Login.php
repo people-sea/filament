@@ -7,6 +7,7 @@ use DanHarrin\LivewireRateLimiting\WithRateLimiting;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Auth\Http\Responses\Contracts\LoginResponse;
+use Filament\Auth\MultiFactor\Contracts\MultiFactorAuthenticationProvider;
 use Filament\Auth\MultiFactor\MultiFactorChallenge;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Checkbox;
@@ -132,7 +133,7 @@ class Login extends SimplePage
             if (
                 $userUndertakingMultiFactorAuthenticationData &&
                 hash_equals($userUndertakingMultiFactorAuthenticationData['userKey'], Filament::getUserScopedAuthIdentifier($user)) &&
-                $this->getUserUndertakingMultiFactorAuthentication()
+                $this->getUserUndertakingMultiFactorAuthentication() instanceof Authenticatable
             ) {
                 if ($this->isMultiFactorChallengeRateLimited($user)) {
                     return true;
@@ -148,7 +149,7 @@ class Login extends SimplePage
 
             $multiFactorChallenge = $this->getMultiFactorChallenge();
 
-            if ($multiFactorAuthenticationProvider = $multiFactorChallenge->getFirstEnabledProvider($user)) {
+            if (($multiFactorAuthenticationProvider = $multiFactorChallenge->getFirstEnabledProvider($user)) instanceof MultiFactorAuthenticationProvider) {
                 $this->userUndertakingMultiFactorAuthentication = encrypt([
                     'identifier' => $user->getAuthIdentifier(),
                     'userKey' => Filament::getUserScopedAuthIdentifier($user),
@@ -327,7 +328,7 @@ class Login extends SimplePage
             ->components(function (): array {
                 $user = $this->getUserUndertakingMultiFactorAuthentication();
 
-                if (! $user) {
+                if (! $user instanceof Authenticatable) {
                     return [];
                 }
 
@@ -428,7 +429,7 @@ class Login extends SimplePage
     {
         $user = $this->getUserUndertakingMultiFactorAuthentication();
 
-        if (! $user) {
+        if (! $user instanceof Authenticatable) {
             return null;
         }
 

@@ -50,6 +50,11 @@
             "additionalProperties": false,
             "description": "A link in the panel's navigation."
         },
+        "SchemaColumns": {
+            "type": "integer",
+            "description": "The number of columns from the large breakpoint, with one below it.",
+            "minimum": 1
+        },
         "Page": {
             "type": "object",
             "properties": {
@@ -65,6 +70,10 @@
                     "items": {
                         "$ref": "#/definitions/SchemaComponent"
                     }
+                },
+                "schemaColumns": {
+                    "$ref": "#/definitions/SchemaColumns",
+                    "description": "The immediate schema's columns; omitted means one."
                 }
             },
             "required": [
@@ -125,6 +134,64 @@
                             "items": {
                                 "$ref": "#/definitions/SchemaComponent"
                             }
+                        },
+                        "schemaColumns": {
+                            "$ref": "#/definitions/SchemaColumns"
+                        }
+                    },
+                    "required": [
+                        "type",
+                        "props"
+                    ],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "const": "slot"
+                        },
+                        "key": {
+                            "type": "string",
+                            "description": "The absolute key that addresses the component's methods and partial renders: the keys of the keyed components around it and its own, such as `settings.billing.city`. A field's own key is its name unless it sets one."
+                        },
+                        "hidden": {
+                            "type": "boolean",
+                            "const": false
+                        },
+                        "hiddenWhen": {
+                            "$ref": "#/definitions/Expression",
+                            "description": "An expression that hides the component in the browser while it's `true`, as the user changes the form. The server applies it too."
+                        },
+                        "props": {
+                            "type": "object",
+                            "properties": {
+                                "slot": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": [
+                                "slot"
+                            ],
+                            "additionalProperties": false,
+                            "description": "A named child schema. Its key and state scope include the slot name."
+                        },
+                        "expressions": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/Expression"
+                            },
+                            "description": "Expressions that work out props, by name, in the browser as the user changes the form, replacing the values in `props`."
+                        },
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/SchemaComponent"
+                            }
+                        },
+                        "schemaColumns": {
+                            "$ref": "#/definitions/SchemaColumns"
                         }
                     },
                     "required": [
@@ -167,6 +234,9 @@
                             "items": {
                                 "$ref": "#/definitions/SchemaComponent"
                             }
+                        },
+                        "schemaColumns": {
+                            "$ref": "#/definitions/SchemaColumns"
                         }
                     },
                     "required": [
@@ -209,6 +279,9 @@
                             "items": {
                                 "$ref": "#/definitions/SchemaComponent"
                             }
+                        },
+                        "schemaColumns": {
+                            "$ref": "#/definitions/SchemaColumns"
                         }
                     },
                     "required": [
@@ -251,6 +324,9 @@
                             "items": {
                                 "$ref": "#/definitions/SchemaComponent"
                             }
+                        },
+                        "schemaColumns": {
+                            "$ref": "#/definitions/SchemaColumns"
                         }
                     },
                     "required": [
@@ -293,6 +369,9 @@
                             "items": {
                                 "$ref": "#/definitions/SchemaComponent"
                             }
+                        },
+                        "schemaColumns": {
+                            "$ref": "#/definitions/SchemaColumns"
                         }
                     },
                     "required": [
@@ -335,6 +414,9 @@
                             "items": {
                                 "$ref": "#/definitions/SchemaComponent"
                             }
+                        },
+                        "schemaColumns": {
+                            "$ref": "#/definitions/SchemaColumns"
                         }
                     },
                     "required": [
@@ -377,6 +459,9 @@
                             "items": {
                                 "$ref": "#/definitions/SchemaComponent"
                             }
+                        },
+                        "schemaColumns": {
+                            "$ref": "#/definitions/SchemaColumns"
                         }
                     },
                     "required": [
@@ -621,6 +706,21 @@
         "SectionProps": {
             "type": "object",
             "properties": {
+                "collapsible": {
+                    "type": "boolean",
+                    "description": "Enables a disclosure control. Defaults to false."
+                },
+                "collapsed": {
+                    "type": "boolean",
+                    "description": "Initial collapsed state, used until a user choice or stored preference exists. Defaults to false."
+                },
+                "collapsePersistenceKey": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Explicit, stable identity for opt-in collapse persistence; null or empty disables storage."
+                },
                 "heading": {
                     "type": "string"
                 },
@@ -629,6 +729,14 @@
                         "string",
                         "null"
                     ]
+                },
+                "headingLevel": {
+                    "$ref": "#/definitions/HeadingLevel",
+                    "description": "The semantic heading element, independent of its appearance. Defaults to `h2`."
+                },
+                "aside": {
+                    "type": "boolean",
+                    "description": "Places the header beside the content when the section is at least `64rem` wide. Defaults to false."
                 }
             },
             "required": [
@@ -638,18 +746,93 @@
             "additionalProperties": false,
             "description": "The `props` of a `section` component."
         },
+        "HeadingLevel": {
+            "type": "string",
+            "enum": [
+                "h1",
+                "h2",
+                "h3",
+                "h4",
+                "h5",
+                "h6"
+            ],
+            "description": "A semantic HTML heading level."
+        },
         "TextProps": {
             "type": "object",
             "properties": {
                 "content": {
                     "type": "string"
+                },
+                "color": {
+                    "$ref": "#/definitions/Color"
+                },
+                "size": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/definitions/TextSize"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "weight": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/definitions/TextWeight"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "badge": {
+                    "type": "boolean"
                 }
             },
             "required": [
-                "content"
+                "content",
+                "color",
+                "size",
+                "weight",
+                "badge"
             ],
             "additionalProperties": false,
             "description": "The `props` of a `text` component."
+        },
+        "Color": {
+            "type": "string",
+            "enum": [
+                "gray",
+                "primary",
+                "success",
+                "info",
+                "warning",
+                "danger"
+            ],
+            "description": "A semantic color from the theme's palettes."
+        },
+        "TextSize": {
+            "type": "string",
+            "enum": [
+                "xs",
+                "sm",
+                "md",
+                "lg",
+                "xl"
+            ],
+            "description": "A schema text's font size."
+        },
+        "TextWeight": {
+            "type": "string",
+            "enum": [
+                "normal",
+                "medium",
+                "semibold",
+                "bold"
+            ],
+            "description": "A schema text's font weight."
         },
         "FormProps": {
             "type": "object",
@@ -661,13 +844,13 @@
                     },
                     "description": "Each field's initial value, by state path, such as `address.city`."
                 },
-                "submitLabel": {
+                "submitActionLabel": {
                     "type": "string"
                 }
             },
             "required": [
                 "state",
-                "submitLabel"
+                "submitActionLabel"
             ],
             "additionalProperties": false,
             "description": "The `props` of a `form` component. Its fields are in its `schema`."
@@ -677,6 +860,10 @@
             "properties": {
                 "name": {
                     "type": "string"
+                },
+                "itemIdentity": {
+                    "type": "string",
+                    "description": "An untrusted selector at `<name>.<item>.{itemIdentity}` for each rendered item."
                 },
                 "label": {
                     "type": "string"
@@ -724,11 +911,14 @@
                     "type": "string",
                     "enum": [
                         "email",
+                        "integer",
+                        "numeric",
                         "password",
                         "tel",
                         "text",
                         "url"
-                    ]
+                    ],
+                    "description": "What the input holds. `numeric` and `integer` hold a number, or `null` while empty, instead of text, and step by `step` within `minValue` and `maxValue`."
                 },
                 "placeholder": {
                     "type": [
@@ -754,22 +944,63 @@
                         "null"
                     ]
                 },
+                "datalist": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Values the browser suggests as the user types, through a `<datalist>`. The user can still enter any other value, and the server doesn't validate against them. Empty for none."
+                },
                 "revealable": {
                     "type": "boolean",
                     "description": "Whether a `password` input has a button that reveals and hides what the user types, which a disabled field disables."
+                },
+                "copyable": {
+                    "type": "boolean",
+                    "description": "Enables copying the displayed text, excluding affixes; concealed passwords cannot be copied."
+                },
+                "copyMessage": {
+                    "type": "string",
+                    "description": "Local success feedback, `Copied!` by default."
+                },
+                "copyMessageDuration": {
+                    "type": "number",
+                    "description": "Success feedback duration in milliseconds, 2000 by default; nonpositive values use the default."
+                },
+                "minValue": {
+                    "type": [
+                        "number",
+                        "null"
+                    ],
+                    "description": "The lowest number a `numeric` or `integer` input accepts, or `null` for none."
+                },
+                "maxValue": {
+                    "type": [
+                        "number",
+                        "null"
+                    ],
+                    "description": "The highest number a `numeric` or `integer` input accepts, or `null` for none."
+                },
+                "step": {
+                    "type": "number",
+                    "description": "How far a `numeric` or `integer` input steps, counted from `minValue`, or from 0 without one. Its value must land on a step."
                 }
             },
             "required": [
+                "datalist",
                 "disabled",
                 "helperText",
                 "label",
                 "live",
                 "maxLength",
+                "maxValue",
+                "minValue",
                 "name",
                 "placeholder",
                 "prefix",
                 "required",
                 "revealable",
+                "step",
                 "suffix",
                 "type"
             ],
@@ -781,6 +1012,10 @@
             "properties": {
                 "name": {
                     "type": "string"
+                },
+                "itemIdentity": {
+                    "type": "string",
+                    "description": "An untrusted selector at `<name>.<item>.{itemIdentity}` for each rendered item."
                 },
                 "label": {
                     "type": "string"
@@ -845,29 +1080,141 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/SelectOption"
-                    }
+                    },
+                    "description": "The full local list, or the initial options shown while a server search is empty."
                 },
                 "optionLabels": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     },
-                    "description": "Labels of chosen values that aren't in `options`, such as server search results."
+                    "description": "Labels of chosen values, using the ID itself for unresolved remote choices."
+                },
+                "searchDebounce": {
+                    "$ref": "#/definitions/SelectSearchDebounce",
+                    "description": "How long typing must pause before a server search runs."
+                },
+                "optionsLimit": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/definitions/SelectOptionsLimit"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The most matching options the list shows while the user can filter it, or `null` for every match. Chosen values keep their labels."
+                },
+                "caseSensitiveSearch": {
+                    "type": "boolean",
+                    "description": "Whether filtering `options` matches letter case instead of using the default language-aware search."
+                },
+                "clearable": {
+                    "type": "boolean",
+                    "description": "Whether a single select has a button that returns it to nothing chosen. Clearing a required select still fails on submit."
+                },
+                "noOptionsMessage": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Shown when the select has no options. `null` keeps the English text, as for each message and label below."
+                },
+                "noSearchResultsMessage": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Shown when no option matches the search."
+                },
+                "searchPrompt": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Shown before the user types when there are no initial options."
+                },
+                "searchingMessage": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Shown while a server search loads."
+                },
+                "searchFailedMessage": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Shown when a server search fails."
+                },
+                "searchResultsMessage": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/definitions/SelectPluralMessage"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The number of a server search's results, by plural category, such as `{ locale: 'en', one: ':count result', other: ':count results' }`. The browser selects a cardinal form and formats `:count` in the message's `locale`, or the page's language when omitted, then falls back to `other`."
+                },
+                "searchPlaceholder": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "A single select's search field placeholder."
+                },
+                "searchInputLabel": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "A single select's search field accessible label, in which `:label` is the field's label."
+                },
+                "removeOptionActionLabel": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "The accessible label of a multiple select's button that removes a chosen option, in which `:label` is the option's label."
+                },
+                "clearActionLabel": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "The accessible label of a single select's clear button, in which `:label` is the field's label."
                 }
             },
             "required": [
+                "caseSensitiveSearch",
+                "clearActionLabel",
+                "clearable",
                 "disabled",
                 "helperText",
                 "label",
                 "live",
                 "multiple",
                 "name",
+                "noOptionsMessage",
+                "noSearchResultsMessage",
                 "optionLabels",
                 "options",
+                "optionsLimit",
                 "placeholder",
+                "removeOptionActionLabel",
                 "required",
+                "searchDebounce",
+                "searchFailedMessage",
+                "searchInputLabel",
+                "searchPlaceholder",
+                "searchPrompt",
+                "searchResultsMessage",
                 "searchable",
-                "searchesServer"
+                "searchesServer",
+                "searchingMessage"
             ],
             "additionalProperties": false,
             "description": "The `props` of a `select` component."
@@ -892,11 +1239,52 @@
             "additionalProperties": false,
             "description": "One option of a select."
         },
+        "SelectSearchDebounce": {
+            "type": "integer",
+            "description": "Milliseconds.",
+            "minimum": 0
+        },
+        "SelectOptionsLimit": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "SelectPluralMessage": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "locale": {
+                    "type": "string"
+                },
+                "zero": {
+                    "type": "string"
+                },
+                "one": {
+                    "type": "string"
+                },
+                "two": {
+                    "type": "string"
+                },
+                "few": {
+                    "type": "string"
+                },
+                "many": {
+                    "type": "string"
+                },
+                "other": {
+                    "type": "string"
+                }
+            },
+            "description": "Translated cardinal forms with `:count`. `locale` names the text's language, including after a translation fallback."
+        },
         "RepeaterFieldProps": {
             "type": "object",
             "properties": {
                 "name": {
                     "type": "string"
+                },
+                "itemIdentity": {
+                    "type": "string",
+                    "description": "An untrusted selector at `<name>.<item>.{itemIdentity}` for each rendered item."
                 },
                 "label": {
                     "type": "string"
@@ -940,34 +1328,77 @@
                     ],
                     "description": "How a live field sends its changes at once, through its form's `afterStateUpdated` method, which runs the pending hooks and renders the form again; `null` for a field that isn't live. `debounce` is in milliseconds, and `null` leaves it to the field."
                 },
-                "addLabel": {
+                "addActionLabel": {
                     "type": "string"
+                },
+                "addable": {
+                    "type": "boolean",
+                    "description": "Whether the user can add items."
+                },
+                "reorderable": {
+                    "type": "boolean",
+                    "description": "Whether the user can reorder the items."
+                },
+                "addBetween": {
+                    "type": "boolean",
+                    "description": "Whether the user can add an item between two others, with `add` and `{ after }`."
+                },
+                "addBetweenActionLabel": {
+                    "type": "string",
+                    "description": "The label of the buttons that add an item between two others."
+                },
+                "addActionAlignment": {
+                    "type": "string",
+                    "enum": [
+                        "start",
+                        "center",
+                        "end"
+                    ],
+                    "description": "Where the add button sits under the items."
+                },
+                "simple": {
+                    "type": "boolean",
+                    "description": "Whether each item holds one field, shown beside its actions where space allows, without its label."
                 }
             },
             "required": [
-                "addLabel",
+                "addActionAlignment",
+                "addActionLabel",
+                "addBetween",
+                "addBetweenActionLabel",
+                "addable",
                 "disabled",
                 "helperText",
                 "label",
                 "live",
                 "name",
-                "required"
+                "reorderable",
+                "required",
+                "simple"
             ],
             "additionalProperties": false,
-            "description": "The `props` of a `repeater` component. Its value is its item keys in order, and its `schema` holds a `repeater-item` for each, whose fields' state paths follow the repeater's and the item's key, such as `members.k3f9.name`. Its writing methods change the items: `add`, `delete` and `duplicate` with `{ item }`, and `reorder` with `{ items }`, which holds every key once."
+            "description": "The `props` of a `repeater` component. Its value is its item keys in order, and its `schema` holds a `repeater-item` for each, whose fields' state paths follow the repeater's and the item's key, such as `members.k3f9.name`. Its writing methods change the items: `add` with `{}`, or `{ after }` to add an item right after another, `delete` and `duplicate` with `{ item }`, and `reorder` with `{ items }`, which holds every key once. The server checks whether each is allowed again, and changes nothing when it isn't."
         },
         "RepeaterItemProps": {
             "type": "object",
             "properties": {
                 "item": {
                     "type": "string"
+                },
+                "deletable": {
+                    "type": "boolean"
+                },
+                "duplicable": {
+                    "type": "boolean"
                 }
             },
             "required": [
                 "item"
             ],
-            "additionalProperties": false,
-            "description": "The `props` of a `repeater-item` component: its key in its repeater."
+            "additionalProperties": {
+                "description": "Custom collection fields may supply additional item props."
+            },
+            "description": "The `props` of a `repeater-item` component: its key in its repeater, and whether the user can delete or duplicate it, which are allowed when left out. Record-backed items send `duplicable: false`."
         },
         "CustomSchemaComponent": {
             "type": "object",
@@ -977,6 +1408,7 @@
                     "not": {
                         "enum": [
                             "section",
+                            "slot",
                             "text",
                             "form",
                             "text-input",
@@ -1011,6 +1443,9 @@
                     "items": {
                         "$ref": "#/definitions/SchemaComponent"
                     }
+                },
+                "schemaColumns": {
+                    "$ref": "#/definitions/SchemaColumns"
                 }
             },
             "required": [
@@ -1054,6 +1489,19 @@
                 "section": {
                     "$ref": "#/definitions/SectionProps"
                 },
+                "slot": {
+                    "type": "object",
+                    "properties": {
+                        "slot": {
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "slot"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A named child schema. Its key and state scope include the slot name."
+                },
                 "text": {
                     "$ref": "#/definitions/TextProps"
                 },
@@ -1075,6 +1523,7 @@
             },
             "required": [
                 "section",
+                "slot",
                 "text",
                 "form",
                 "text-input",
@@ -1083,13 +1532,39 @@
                 "repeater-item"
             ],
             "additionalProperties": false,
-            "description": "Each built-in schema component `type` that the Rust and Go packages send, and the `props` of the React component that renders it. Custom components register their own with `registerComponents()`."
+            "description": "Each built-in schema component `type` that Filament backends send, and the `props` of the React component that renders it. Custom components register their own with `registerComponents()`."
+        },
+        "DisclosureProps": {
+            "type": "object",
+            "properties": {
+                "collapsible": {
+                    "type": "boolean",
+                    "description": "Enables a disclosure control. Defaults to false."
+                },
+                "collapsed": {
+                    "type": "boolean",
+                    "description": "Initial collapsed state, used until a user choice or stored preference exists. Defaults to false."
+                },
+                "collapsePersistenceKey": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Explicit, stable identity for opt-in collapse persistence; null or empty disables storage."
+                }
+            },
+            "additionalProperties": false,
+            "description": "Shared disclosure configuration for mounted, presentation-only collapsing."
         },
         "FieldProps": {
             "type": "object",
             "properties": {
                 "name": {
                     "type": "string"
+                },
+                "itemIdentity": {
+                    "type": "string",
+                    "description": "An untrusted selector at `<name>.<item>.{itemIdentity}` for each rendered item."
                 },
                 "label": {
                     "type": "string"

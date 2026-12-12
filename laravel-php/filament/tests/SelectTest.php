@@ -1,0 +1,324 @@
+<?php
+
+use Filament\Context;
+use Filament\Expression;
+use Filament\Forms\Components\Form;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Get;
+use Filament\Forms\SelectOption;
+use Filament\Page;
+use Filament\Panel;
+use Filament\Schema;
+use Filament\Schema\Components\Section;
+use Filament\Schema\Components\Text;
+
+it('fills selects in browser representation and labels the first enabled option for each value', function (): void {
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->fillUsing(static fn (): array => ['status' => 2, 'tags' => [1, '1', true, false], 'single' => ['2', '1']])->schema([
+            Select::make('status')->options(static fn (): never => throw new RuntimeException('Replaced options ran'))->options([
+                SelectOption::make('2', 'Disabled')->disabled(),
+                SelectOption::make('2', 'Review'),
+                SelectOption::make('2', 'Later'),
+            ]),
+            Select::make('tags')->multiple()->options(['1' => 'One', 'true' => 'Yes', 'false' => 'No']),
+            Select::make('single')->options([2 => 'Review']),
+            Select::make('empty')->multiple(),
+            Select::make('transformed')->multiple()->fillUsing(static fn (array $value): array => [...$value, '1'])->options([1 => 'One']),
+            Select::make('explicit_null')->multiple()->default(null)->fillUsing(static fn (null $value): array => ['1'])->options([1 => 'One']),
+            Select::make('fallback')->default(42)->fillUsing(static fn (mixed $value): string => 'id-' . $value)->options(['id-42' => 'Answer']),
+        ]),
+    ])])->register();
+
+    $this->get('/admin/settings', ['X-Inertia' => 'true'])->assertOk()
+        ->assertJsonPath('props.page.schema.0.props.state', ['status' => '2', 'tags' => ['1', 'true', 'false'], 'single' => '2', 'empty' => [], 'transformed' => ['1'], 'explicit_null' => ['1'], 'fallback' => 'id-42'])
+        ->assertJsonPath('props.page.schema.0.schema.0.props.optionLabels.2', 'Review')
+        ->assertJsonPath('props.page.schema.0.schema.1.props.options.0', ['value' => '1', 'label' => 'One']);
+});
+
+it('rejects children and schema callbacks on selects without evaluating them', function (): void {
+    foreach ([[], Schema::make()] as $schema) {
+        $select = Select::make('status');
+        expect($select->schema($schema))->toBe($select);
+        expect($select->getSchema()->getComponents())->toBe([]);
+    }
+
+    foreach ([[Text::make('Child')], Schema::make()->components([Text::make('Child')]), static fn (): never => throw new RuntimeException('Leaf schema evaluated')] as $schema) {
+        expect(fn () => Select::make('status')->schema($schema))->toThrow(LogicException::class);
+    }
+});
+
+it('uses current scoped options for submission and preserves native application validation', function (): void {
+    $submitted = null;
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->submitUsing(function (array $data) use (&$submitted): void {
+            $submitted = $data;
+        })->schema([
+            Section::make('Address')->key('address')->statePath('address')->schema([
+                TextInput::make('country'),
+                Select::make('city')->required()->options(static fn (Get $get): array => $get('country') === 'fr' ? ['paris' => 'Paris'] : ['london' => 'London'])
+                    ->rules(['not_in:london'])->validationMessages(['not_in' => 'Choose another city.'])
+                    ->submitUsing(static fn (string $value): string => strtoupper($value)),
+            ]),
+            Select::make('ignored')->options([])->rules(['exclude']),
+        ]),
+    ])])->register();
+
+    foreach ([['gb', 'paris', 'The selected city is invalid.'], ['gb', 'london', 'Choose another city.'], ['fr', null, 'The city field is required.']] as [$country, $city, $error]) {
+        $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['address.country' => $country, 'address.city' => $city]])
+            ->assertOk()->assertJsonFragment(['address.city' => $error]);
+        expect($submitted)->toBeNull();
+    }
+
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['address.country' => 'fr', 'address.city' => 'paris', 'ignored' => 'invented']])
+        ->assertOk()->assertJsonMissingPath('errors');
+    expect($submitted)->toBe(['address' => ['country' => 'fr', 'city' => 'PARIS']]);
+});
+
+it('rejects malformed, disabled, forged and duplicate browser choices', function (bool $multiple, mixed $value): void {
+    $submitted = false;
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->submitUsing(function () use (&$submitted): void {
+            $submitted = true;
+        })->schema([
+            Select::make('choice')->multiple($multiple)->options([
+                SelectOption::make('allowed', 'Allowed'),
+                SelectOption::make('disabled', 'Disabled')->disabled(),
+            ]),
+        ]),
+    ])])->register();
+
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['choice' => $value]])
+        ->assertOk()->assertJsonPath('errors.choice', 'The selected choice is invalid.');
+    expect($submitted)->toBeFalse();
+})->with([
+    'number' => [false, 1], 'boolean' => [false, true], 'single list' => [false, ['allowed']],
+    'single object' => [false, (object) ['id' => 'allowed']], 'invented' => [false, 'invented'], 'disabled' => [false, 'disabled'],
+    'multiple string' => [true, 'allowed'], 'multiple empty string' => [true, ''], 'multiple object' => [true, (object) ['id' => 'allowed']],
+    'nested list' => [true, [['allowed']]], 'numeric list' => [true, [1]], 'duplicate' => [true, ['allowed', 'allowed']],
+    'disabled list' => [true, ['allowed', 'disabled']], 'invented list' => [true, ['allowed', 'invented']],
+]);
+
+it('submits empty selects as null or an empty list', function (): void {
+    $submitted = null;
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->schema([Select::make('single'), Select::make('multiple')->multiple()])
+            ->submitUsing(function (array $data) use (&$submitted): void {
+                $submitted = $data;
+            }),
+    ])])->register();
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['single' => '', 'multiple' => null]])
+        ->assertOk()->assertJsonMissingPath('errors');
+    expect($submitted)->toBe(['single' => null, 'multiple' => []]);
+});
+
+it('normalizes outgoing select state without normalizing malformed input before validation', function (): void {
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->schema([
+            TextInput::make('mode'),
+            Select::make('choice')->multiple(Expression::state('mode')->is('many'))->options(['a' => 'A', 'b' => 'B']),
+        ]),
+    ])])->register();
+
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'afterStateUpdated', 'updated' => ['mode'], 'state' => ['mode' => 'many', 'choice' => 'b']])
+        ->assertOk()->assertJsonPath('state.choice', ['b']);
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['mode' => 'many', 'choice' => ['b', 'a', 'b']]])
+        ->assertOk()->assertJsonPath('state.choice', ['b', 'a'])->assertJsonPath('errors.choice', 'The selected choice is invalid.');
+});
+
+it('searches with injected search text and scoped protected state without running hooks or rendering', function (): void {
+    $labels = 0;
+    $renders = 0;
+    $searches = [];
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->schema([
+            Section::make('Address')->key('address')->statePath('address')->schema([
+                TextInput::make('country')->default('fr')->disabled()->afterStateUpdated(static fn (): never => throw new RuntimeException('Read ran a hook')),
+                Select::make('owner')->searchable(false)
+                    ->options(static function (Get $get) use (&$renders): array {
+                        $renders++;
+
+                        return ['2' => 'Recent in ' . $get('country')];
+                    })
+                    ->searchOptionsUsing(static function (Get $get, Context $context, string $search) use (&$searches): array {
+                        $searches[] = $search;
+                        $country = $get('country');
+                        $context->set('country', 'changed');
+
+                        return ['1' => $search . ' in ' . $country];
+                    })
+                    ->resolveOptionsUsing(function (Get $get, array $values) use (&$labels): array {
+                        $labels++;
+
+                        return in_array('1', $values, true) ? ['1' => 'Ada in ' . $get('country')] : [];
+                    }),
+            ]),
+        ]),
+    ])])->register();
+
+    $this->get('/admin/settings', ['X-Inertia' => 'true'])->assertOk()
+        ->assertJsonPath('props.page.schema.0.schema.0.schema.1.props.searchable', true)
+        ->assertJsonPath('props.page.schema.0.schema.0.schema.1.props.options', [['value' => '2', 'label' => 'Recent in fr']]);
+    expect($searches)->toBe([]);
+
+    foreach (['Ada', ''] as $search) {
+        $this->postJson('/admin/settings', [
+            'component' => 'form.address.owner', 'method' => 'search', 'arguments' => ['search' => $search, 'context' => 'forged'],
+            'state' => ['address.country' => 'forged', 'address.owner' => '1'], 'updated' => ['address.country'],
+        ])->assertOk()->assertExactJson(['result' => [['value' => '1', 'label' => $search . ' in fr']]]);
+    }
+    expect($labels)->toBe(0)
+        ->and($renders)->toBe(1)
+        ->and($searches)->toBe(['Ada', '']);
+
+    foreach ([[], ['search' => 1], ['search' => null], ['search' => []]] as $arguments) {
+        $this->postJson('/admin/settings', ['component' => 'form.address.owner', 'method' => 'search', 'arguments' => (object) $arguments])->assertUnprocessable()->assertJsonValidationErrors('arguments.search');
+    }
+});
+
+it('uses the remote resolver for labels and eligibility even for initial options', function (): void {
+    $initial = [SelectOption::make('1', 'Ada'), SelectOption::make('2', 'Grace')];
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->schema([
+            Select::make('owner')->default('1')
+                ->options(Expression::when(Expression::state('owner')->isFilled(), then: $initial, otherwise: []))
+                ->searchOptionsUsing(static fn (): array => [])
+                ->resolveOptionsUsing(static fn (): array => ['1' => 'Ada Lovelace']),
+        ]),
+    ])])->register();
+
+    $this->get('/admin/settings', ['X-Inertia' => 'true'])->assertOk()
+        ->assertJsonPath('props.page.schema.0.schema.0.expressions.options.if.1.value.0.label', 'Ada')
+        ->assertJsonPath('props.page.schema.0.schema.0.props.optionLabels.1', 'Ada Lovelace');
+
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['owner' => '2']])
+        ->assertOk()->assertJsonPath('errors.owner', 'The selected owner is invalid.');
+});
+
+it('bounds label queries and rejects oversized or duplicate submissions before looking up labels', function (): void {
+    $lookups = [];
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->schema([
+            TextInput::make('country')->default('fr'),
+            Section::make('Address')->key('address')->statePath('address')->schema([
+                TextInput::make('country')->default('gb'),
+                Select::make('owners')->multiple()->searchOptionsUsing(static fn (): array => [])
+                    ->resolveOptionsUsing(function (Context $context, Get $get, array $values) use (&$lookups): array {
+                        $lookups[] = [$values, $get('country')];
+                        $context->set('country', 'mutated');
+
+                        return array_map(static fn (string $value): SelectOption => SelectOption::make($value, 'Person ' . $value), array_values(array_filter($values, static fn (string $value): bool => $value !== 'invalid')));
+                    }),
+            ]),
+        ]),
+    ])])->register();
+
+    $values = array_map(strval(...), range(1, 101));
+    $this->get('/admin/settings', ['X-Inertia' => 'true'])->assertOk();
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['address.owners' => []]])
+        ->assertOk()->assertJsonMissingPath('errors');
+    expect($lookups)->toBe([]);
+
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'afterStateUpdated', 'updated' => ['country'], 'state' => ['country' => 'fr', 'address.country' => 'gb', 'address.owners' => [...$values, '1']]])
+        ->assertOk()->assertJsonCount(100, 'schema.1.schema.1.props.optionLabels');
+    expect($lookups)->toBe([[array_slice($values, 0, 100), 'gb']]);
+
+    foreach ([[$values, 'The owners field must not have more than 100 items.'], [array_fill(0, 101, '1'), 'The selected owners is invalid.']] as [$value, $error]) {
+        $lookups = [];
+        $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['address.country' => 'gb', 'address.owners' => $value]])
+            ->assertOk()->assertJsonFragment(['address.owners' => $error]);
+        expect($lookups)->toBe([]);
+    }
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['address.country' => 'gb', 'address.owners' => ['invalid', '1']]])
+        ->assertOk()->assertJsonFragment(['address.owners' => 'The selected owners is invalid.']);
+    expect($lookups)->toBe([[['invalid', '1'], 'gb']]);
+});
+
+it('registers `Select` expressions and checks the selected branch on submission', function (): void {
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->schema([
+            TextInput::make('country')->default('fr'),
+            Select::make('city')->options(Expression::when(Expression::state('country')->is('fr'), then: [SelectOption::make('paris', 'Paris')], otherwise: [SelectOption::make('london', 'London')]))
+                ->multiple(Expression::state('country')->is('gb'))
+                ->searchable(Expression::state('country')->isFilled())
+                ->placeholder(Expression::when(Expression::state('country')->is('fr'), then: 'Choose a city', otherwise: 'Choose cities')),
+        ]),
+    ])])->register();
+    $this->get('/admin/settings', ['X-Inertia' => 'true'])->assertOk()
+        ->assertJsonPath('props.page.schema.0.schema.1.props.options', [['value' => 'paris', 'label' => 'Paris']])
+        ->assertJsonPath('props.page.schema.0.schema.1.expressions.options.if.1.value', [['value' => 'paris', 'label' => 'Paris']]);
+
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['country' => 'gb', 'city' => ['paris']]])
+        ->assertOk()->assertJsonPath('errors.city', 'The selected city is invalid.');
+    $this->postJson('/admin/settings', ['component' => 'form', 'method' => 'submit', 'state' => ['country' => 'gb', 'city' => ['london']]])
+        ->assertOk()->assertJsonMissingPath('errors');
+});
+
+it('keeps the language of native translation fallbacks in `Select` result messages', function (): void {
+    $english = ['locale' => 'en', 'one' => ':count result', 'other' => ':count results'];
+    $this->app['translator']->addLines(['select.results' => $english], 'en');
+    $this->app['translator']->addLines(['select.empty' => 'Brak opcji.'], 'pl');
+    $this->app['translator']->setFallback('en');
+    $this->app->setLocale('pl');
+
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->schema([
+            Select::make('fixed')->searchResultsMessage(trans('select.results')),
+            Select::make('translated')
+                ->noOptionsMessage(static fn () => __('select.empty'))
+                ->searchResultsMessage(static fn () => trans('select.results')),
+        ]),
+    ])])->register();
+
+    $this->get('/admin/settings', ['X-Inertia' => 'true'])->assertOk()
+        ->assertJsonPath('props.page.schema.0.schema.0.props.searchResultsMessage', $english)
+        ->assertJsonPath('props.page.schema.0.schema.1.props.searchResultsMessage', $english)
+        ->assertJsonPath('props.page.schema.0.schema.1.props.noOptionsMessage', 'Brak opcji.');
+});
+
+it('checks invalid fixed `Select` configuration without evaluating callbacks', function (Closure $configure): void {
+    Panel::make('admin')->pages([Page::make('settings')->schema([Form::make('form')->schema([$configure(Select::make('choice'))])])])->register();
+})->with([
+    'missing resolver callback' => [static fn (Select $select): Select => $select->searchOptionsUsing(static fn (): array => [])],
+    'missing search callback' => [static fn (Select $select): Select => $select->resolveOptionsUsing(static fn (): array => [])],
+    'unknown plural category' => [static fn (Select $select): Select => $select->searchResultsMessage(['plenty' => ':count results', 'other' => ':count results'])],
+    'missing other plural form' => [static fn (Select $select): Select => $select->searchResultsMessage(['one' => ':count result'])],
+])->throws(LogicException::class);
+
+it('leaves callback settings unevaluated at startup and checks dynamically introduced selects', function (): void {
+    Panel::make('admin')->pages([Page::make('settings')->schema([
+        Form::make('form')->schema([
+            Select::make('choice')->options(static fn (): never => throw new RuntimeException('Startup options ran'))
+                ->multiple(static fn (): never => throw new RuntimeException('Startup multiple ran'))
+                ->default(static fn (): never => throw new RuntimeException('Startup default ran'))
+                ->clearable(static fn (): never => throw new RuntimeException('Startup clearable ran'))
+                ->noOptionsMessage(static fn (): never => throw new RuntimeException('Startup message ran'))
+                ->searchResultsMessage(static fn (): never => throw new RuntimeException('Startup plural message ran')),
+        ]),
+        Section::make('Dynamic')->schema(static fn (): array => [Select::make('invalid')->searchOptionsUsing(static fn (): array => [])]),
+    ])])->register();
+
+    $this->withoutExceptionHandling()->get('/admin/settings');
+})->throws(LogicException::class, 'A select must configure searchOptionsUsing() and resolveOptionsUsing() together');
+
+it('rejects a fixed `optionsLimit()` below 1 at startup', function (): void {
+    $select = Select::make('owner')->optionsLimit(0);
+
+    Panel::make('admin')->pages([Page::make('settings')->schema([Form::make('form')->schema([$select])])])->register();
+})->throws(LogicException::class, 'optionsLimit() must be a positive integer');
+
+it('protects search methods with field and ancestor visibility and disabling', function (bool $hidden, bool $disabled, bool $ancestor, int $status): void {
+    $select = Select::make('owner')->searchOptionsUsing(static fn (): array => ['1' => 'Ada'])->resolveOptionsUsing(static fn (): array => ['1' => 'Ada']);
+    $component = $ancestor ? Section::make('Container')->key('container')->schema([$select]) : $select;
+    $component->hidden($hidden)->disabled($disabled);
+    Panel::make('admin')->pages([Page::make('settings')->schema([Form::make('form')->schema([$component])])])->register();
+
+    $this->postJson('/admin/settings', [
+        'component' => $ancestor ? 'form.container.owner' : 'form.owner', 'method' => 'search', 'arguments' => ['search' => 'Ada'],
+    ])->assertStatus($status);
+})->with([
+    'hidden field' => [true, false, false, 404],
+    'disabled field read' => [false, true, false, 200],
+    'hidden ancestor' => [true, false, true, 404],
+    'disabled ancestor read' => [false, true, true, 200],
+]);

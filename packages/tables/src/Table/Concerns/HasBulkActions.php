@@ -153,12 +153,12 @@ trait HasBulkActions
 
     public function checksIfRecordIsSelectable(): bool
     {
-        return $this->checkIfRecordIsSelectableUsing !== null;
+        return $this->checkIfRecordIsSelectableUsing instanceof Closure;
     }
 
     public function hasSelectableRecordsQuery(): bool
     {
-        return $this->modifySelectableRecordsQueryUsing !== null;
+        return $this->modifySelectableRecordsQueryUsing instanceof Closure;
     }
 
     public function modifySelectableRecordsQuery(Builder $query): Builder

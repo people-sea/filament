@@ -72,7 +72,7 @@ class EntriesOverview extends Component implements HasSchemas
                                             ->formatStateUsing(
                                                 fn (string $state) => str($state)
                                                     ->replace('_', ' ')
-                                                    ->title()
+                                                    ->title(),
                                             )
                                             ->icon(fn (string $state): string => match ($state) {
                                                 'in_stock' => 'heroicon-o-check-circle',
@@ -128,7 +128,7 @@ class EntriesOverview extends Component implements HasSchemas
                                     ->label('Available colors')
                                     ->state(['#000000', '#0047AB', '#8B4513'])
                                     ->afterStateHydrated(function (ColorEntry $component, array $state): void {
-                                        $component->tooltip(function (string $color) {
+                                        $component->tooltip(function (string $color): string {
                                             return match ($color) {
                                                 '#000000' => 'Midnight Black',
                                                 '#0047AB' => 'Cobalt Blue',
@@ -160,7 +160,7 @@ class EntriesOverview extends Component implements HasSchemas
 
                                 Tabs\Tab::make('Reviews')
                                     ->icon(Heroicon::OutlinedPencilSquare)
-                                    ->badge(fn () => 3),
+                                    ->badge(fn (): int => 3),
                             ])
                             ->columnSpan(['lg' => 3]),
                     ]),
@@ -170,7 +170,7 @@ class EntriesOverview extends Component implements HasSchemas
                     [
                         'name' => 'Jane Smith',
                         'stars' => '5',
-                        'comment' => 'Best office chair I\'ve ever purchased! The lumbar support has helped my back pain significantly.',
+                        'comment' => "Best office chair I've ever purchased! The lumbar support has helped my back pain significantly.",
                     ],
                     [
                         'name' => 'Michael Johnson',
@@ -180,7 +180,7 @@ class EntriesOverview extends Component implements HasSchemas
                     [
                         'name' => 'Sarah Williams',
                         'stars' => '5',
-                        'comment' => 'Worth every penny! I\'m sitting comfortably for 8+ hours of work each day.',
+                        'comment' => "Worth every penny! I'm sitting comfortably for 8+ hours of work each day.",
                     ],
                 ],
             ]);

@@ -1,0 +1,428 @@
+//! The checks that stop an app with a misconfigured panel from starting.
+
+mod common;
+
+use std::future::Ready;
+use std::time::Duration;
+
+use filament::expression::{state, when};
+use filament::forms::{Form, Repeater, Select, SelectOption, TextInput};
+use filament::schema::{Component, CustomComponent, Section, Text};
+use filament::{Context, Page, Panel, Schema};
+use serde::de::IgnoredAny;
+use serde_json::json;
+
+/// The startup error of an app with `panel`, after laravel's prefix naming the provider.
+async fn boot_error(panel: Panel) -> String {
+    common::configure([panel])
+        .create()
+        .boot()
+        .await
+        .expect_err("booting fails")
+        .to_string()
+        .strip_prefix("booting `filament::panel::Panel` failed: ")
+        .expect("the error names the provider")
+        .to_owned()
+}
+
+#[laravel::test]
+async fn a_well_configured_panel_boots() {
+    common::configure([
+        Panel::new("admin").pages([Page::new("settings").schema([Form::new("settings").schema(
+            [
+                Component::from(
+                    Select::new("country")
+                        .options([("fr", "France")])
+                        .live(true)
+                        .renders_only(["city", "preview"]),
+                ),
+                Select::new("city").into(),
+                CustomComponent::new("preview", json!({}))
+                    .key("preview")
+                    .into(),
+                Select::new("owner")
+                    .search_options_using(|_, _| async { Ok(Vec::<SelectOption>::new()) })
+                    .resolve_options_using(|_, _| async { Ok(Vec::new()) })
+                    .into(),
+            ],
+        )])]),
+    ])
+    .create()
+    .boot()
+    .await
+    .expect("booting succeeds");
+}
+
+#[test]
+#[should_panic(expected = "schema columns must be positive")]
+fn schema_columns_must_be_positive() {
+    let _ = Schema::default().columns(0);
+}
+
+#[laravel::test]
+async fn partial_render_targets_inside_dynamic_items_are_deferred_without_running_callbacks() {
+    let dynamic = |name| {
+        Repeater::new(name).schema(|_: Context| async {
+            Err::<Schema, _>(laravel::Error::msg("item schemas must not run at startup"))
+        })
+    };
+
+    for (target, repeater) in [
+        ("rows.stable.name", dynamic("rows")),
+        (
+            "rows.stable.cells.0.name",
+            Repeater::new("rows").simple(dynamic("cells")),
+        ),
+        (
+            "rows.stable.cells.0.name",
+            Repeater::new("rows").schema([dynamic("cells")]),
+        ),
+    ] {
+        common::configure([Panel::new("admin").pages([Page::new("settings").schema([
+            Form::new("settings").schema([
+                Component::from(TextInput::new("trigger").live(true).renders_only([target])),
+                repeater.into(),
+            ]),
+        ])])])
+        .create()
+        .boot()
+        .await
+        .expect("dynamic targets are checked at runtime");
+    }
+}
+
+#[laravel::test]
+async fn dynamic_items_do_not_allow_partial_render_targets_outside_their_scope() {
+    for target in [
+        "rows.stable.cells_extra.0.name",
+        "rows.stable.extra.cells.0.name",
+        "other.stable.cells.0.name",
+    ] {
+        let error = boot_error(
+            Panel::new("admin").pages([Page::new("settings").schema([Form::new("settings")
+                .schema([
+                    Component::from(TextInput::new("trigger").live(true).renders_only([target])),
+                    Repeater::new("rows")
+                        .simple(Repeater::new("cells").schema(|_: Context| async {
+                            Err::<Schema, _>(laravel::Error::msg(
+                                "item schemas must not run at startup",
+                            ))
+                        }))
+                        .into(),
+                ])])]),
+        )
+        .await;
+
+        assert!(error.contains("renders_only() names"), "{error}");
+    }
+}
+
+#[test]
+fn slot_names_reject_invalid_addresses() {
+    for name in ["", "1header", "header.note", "../header", "héader"] {
+        assert!(
+            std::panic::catch_unwind(|| Section::new("Billing").slot(name, Schema::default()))
+                .is_err()
+        );
+    }
+}
+
+#[laravel::test]
+async fn slots_retain_startup_checks_without_evaluating_callbacks() {
+    let error = boot_error(
+        Panel::new("admin").pages([Page::new("settings").schema([Section::new("Billing")
+            .key("billing")
+            .header([
+                Text::new("First").key("same"),
+                Text::new("Second").key("same"),
+            ])
+            .footer(|_: Context| async {
+                Err::<Schema, _>(laravel::Error::msg("slot callback ran at startup"))
+            })])]),
+    )
+    .await;
+    assert!(error.contains("billing.header.same"), "{error}");
+    assert!(!error.contains("slot callback ran"), "{error}");
+}
+
+#[test]
+#[should_panic(expected = "text does not support child schemas")]
+fn text_rejects_named_slots() {
+    let _ = Component::from(Text::new("Summary").slot("header", [TextInput::new("unseen")]));
+}
+
+#[test]
+#[should_panic(expected = "text does not support child schemas")]
+fn text_rejects_nonempty_child_schemas() {
+    let _ =
+        Component::from(Text::new("Summary").schema([TextInput::new("invisible").required(true)]));
+}
+
+#[test]
+#[should_panic(expected = "text does not support child schemas")]
+fn text_rejects_schema_callbacks_without_running_them() {
+    let _ = Component::from(Text::new("Summary").schema(
+        |_: Context| -> Ready<laravel::Result<Schema>> {
+            panic!("text schema callback must not execute")
+        },
+    ));
+}
+
+#[laravel::test]
+async fn schema_values_and_typed_shorthand_boot_without_running_schema_callbacks() {
+    let fields = Schema::new([TextInput::new("name")]).columns(2);
+    let dynamic = Section::new("Dynamic")
+        .schema([TextInput::new("replaced")])
+        .schema(|_: Context| async {
+            Err::<Schema, _>(laravel::Error::msg(
+                "schema callbacks must not execute at startup",
+            ))
+        });
+    let vector_dynamic = CustomComponent::new("card", ()).schema(|_: Context| async {
+        Err::<Vec<Component>, _>(laravel::Error::msg(
+            "vector schema callbacks must not execute at startup",
+        ))
+    });
+    common::configure([Panel::new("admin").pages([
+        Page::new("settings").schema(
+            Schema::new([
+                Component::from(Form::new("first").schema(fields.clone())),
+                Form::new("second")
+                    .schema(vec![
+                        Component::from(Repeater::new("items").schema(fields)),
+                        dynamic.into(),
+                        vector_dynamic.into(),
+                        Section::new("Fixed again")
+                            .schema(|_: Context| async {
+                                Err::<Schema, _>(laravel::Error::msg(
+                                    "replaced callbacks must not execute",
+                                ))
+                            })
+                            .schema(vec![TextInput::new("fixed")])
+                            .into(),
+                    ])
+                    .into(),
+            ])
+            .columns(2),
+        ),
+        Page::new("vector").schema(vec![Form::new("third").schema([TextInput::new("name")])]),
+        Page::new("empty-text").schema([Text::new("Summary").schema(Schema::default())]),
+    ])])
+    .create()
+    .boot()
+    .await
+    .expect("fixed schema wrappers preserve startup traversal and callbacks stay lazy");
+}
+
+#[laravel::test]
+async fn a_misconfigured_panel_reports_every_problem_once_with_its_location() {
+    let settings = Form::new("settings").schema([
+        Component::from(
+            Select::new("owner")
+                .search_options_using(|_, _| async { Ok(Vec::<SelectOption>::new()) }),
+        ),
+        Select::new("city")
+            .live(true)
+            .renders_only(["country", "region"])
+            .into(),
+        TextInput::new("country").into(),
+        CustomComponent::new("preview", json!({}))
+            .key("owner")
+            .into(),
+        CustomComponent::new("preview", json!({}))
+            .key("country")
+            .method("refresh", |_: Context, _: IgnoredAny| async { Ok(()) })
+            .into(),
+        Select::new("tags").multiple(true).default("news").into(),
+        TextInput::new("owner").into(),
+        Select::new("status")
+            .resolve_options_using(|_, _| async { Ok(Vec::new()) })
+            .into(),
+        Select::new("narrow").options_limit(0).into(),
+        Select::new("dynamic")
+            .search_debounce(when(
+                state("city").is("Paris"),
+                Duration::ZERO,
+                Duration::from_secs(1),
+            ))
+            .into(),
+        Select::new("counts")
+            .search_results_message([
+                ("one", ":count result"),
+                ("plenty", ":count results"),
+                ("lots", ":count"),
+            ])
+            .into(),
+        // Forms for every category but `other` are valid alongside it.
+        Select::new("totals")
+            .search_results_message([("zero", "None"), ("few", ":count"), ("other", ":count")])
+            .into(),
+        TextInput::new("title").max_items(5).into(),
+        Repeater::new("members").max_items(5).into(),
+    ]);
+    let error =
+        boot_error(Panel::new("admin").pages([Page::new("settings").schema([settings])])).await;
+
+    assert_eq!(
+        error,
+        [
+            r#"panel "admin", page "settings", form "settings", field "owner": it searches the server, so it needs resolve_options_using(), which resolves and validates chosen values"#,
+            r#"panel "admin", page "settings", form "settings", field "city": renders_only() names "region", which isn't a component in the form"#,
+            r#"panel "admin", page "settings", form "settings", field "status": it has resolve_options_using() without search_options_using(), which is the only kind of select that uses it"#,
+            r#"panel "admin", page "settings", form "settings", field "narrow": its options_limit() is 0; use None to show every match"#,
+            r#"panel "admin", page "settings", form "settings", field "dynamic": search_debounce() takes a duration or a closure, not an expression"#,
+            r#"panel "admin", page "settings", form "settings", field "counts": its search_results_message() has the form "lots", which isn't one of zero, one, two, few, many, other"#,
+            r#"panel "admin", page "settings", form "settings", field "counts": its search_results_message() has the form "plenty", which isn't one of zero, one, two, few, many, other"#,
+            r#"panel "admin", page "settings", form "settings", field "counts": its search_results_message() has no "other" form, which every language uses"#,
+            r#"panel "admin", page "settings", form "settings", field "title": max_items() only applies to a field with items, such as a repeater"#,
+            r#"panel "admin", page "settings": more than one component has the key "settings.owner", so give one of them another key()"#,
+            r#"panel "admin", page "settings": more than one component has the key "settings.country", so give one of them another key()"#,
+        ]
+        .join("\n"),
+    );
+}
+
+#[laravel::test]
+async fn a_selects_problems_are_listed_in_order() {
+    let settings = Form::new("settings").schema([Select::new("tags")
+        .multiple(true)
+        .default("news")
+        .renders_only(["country"])
+        .search_options_using(|_, _| async { Ok(Vec::<SelectOption>::new()) })]);
+    let error =
+        boot_error(Panel::new("admin").pages([Page::new("settings").schema([settings])])).await;
+
+    assert_eq!(
+        error,
+        [
+            r#"panel "admin", page "settings", form "settings", field "tags": it searches the server, so it needs resolve_options_using(), which resolves and validates chosen values"#,
+            r#"panel "admin", page "settings", form "settings", field "tags": renders_only() names "country", which isn't a component in the form"#,
+        ]
+        .join("\n"),
+    );
+}
+
+#[laravel::test]
+async fn a_repeated_slug_or_key_is_reported_once() {
+    let form = || {
+        Form::new("settings").schema([Select::new("owner")
+            .search_options_using(|_, _| async { Ok(Vec::<SelectOption>::new()) })])
+    };
+    let page = move || Page::new("settings").schema([form(), form()]);
+    let error = boot_error(Panel::new("admin").pages([page(), page(), page()])).await;
+
+    assert_eq!(
+        error,
+        [
+            r#"panel "admin", page "settings", form "settings", field "owner": it searches the server, so it needs resolve_options_using(), which resolves and validates chosen values"#,
+            r#"panel "admin", page "settings": more than one component has the key "settings", so give one of them another key()"#,
+            r#"panel "admin", page "settings": another page in the panel has the same slug"#,
+        ]
+        .join("\n"),
+    );
+}
+
+#[laravel::test]
+async fn a_component_with_methods_needs_a_key_that_addresses_only_it() {
+    let greeter = |key: &str| -> Component {
+        CustomComponent::new("greeter", json!({}))
+            .key(key)
+            .method("greet", |_, _: IgnoredAny| async { Ok(()) })
+            .into()
+    };
+    let error = boot_error(
+        Panel::new("admin").pages([Page::new("settings").schema([
+            greeter(""),
+            // Outside the form, `city` doesn't clash with the form's city.
+            greeter("city"),
+            Form::new("settings")
+                .schema([
+                    Component::from(Select::new("city")),
+                    Section::new("Inside").schema([greeter("city")]).into(),
+                ])
+                .into(),
+            greeter("settings.city"),
+        ])]),
+    )
+    .await;
+
+    assert_eq!(
+        error,
+        [
+            r#"panel "admin", page "settings": a "greeter" component has methods, so it needs key(), which addresses them"#,
+            r#"panel "admin", page "settings": more than one component has the key "settings.city", so give one of them another key()"#,
+        ]
+        .join("\n"),
+    );
+}
+
+#[laravel::test]
+async fn a_field_cant_hold_the_state_of_another() {
+    let error = boot_error(
+        Panel::new("admin").pages([Page::new("settings").schema([Form::new("settings").schema(
+            [
+                Component::from(TextInput::new("address")),
+                Section::new("Address")
+                    .key("billing")
+                    .state_path("address")
+                    .schema([TextInput::new("city")])
+                    .into(),
+                // Fields with different keys may share a state path, and a path that only starts
+                // with another's text is its own.
+                TextInput::new("address_line").into(),
+                TextInput::new("city").key("other_city").into(),
+                TextInput::new("city").into(),
+            ],
+        )])]),
+    )
+    .await;
+
+    assert_eq!(
+        error,
+        r#"panel "admin", page "settings", form "settings", field "address": the field "address.city" is inside its state path, so their values would replace each other"#,
+    );
+}
+
+#[laravel::test]
+async fn a_form_without_a_key_is_reported() {
+    let error =
+        boot_error(Panel::new("admin").pages([
+            Page::new("settings").schema([Form::new("").schema([TextInput::new("name")])]),
+        ]))
+        .await;
+
+    assert_eq!(
+        error,
+        r#"panel "admin", page "settings": a form needs a key"#
+    );
+}
+
+#[laravel::test]
+async fn forms_with_the_same_key_are_reported_once() {
+    let form = || Form::new("settings").schema([TextInput::new("name")]);
+    let error = boot_error(Panel::new("admin").pages([Page::new("settings").schema([
+        form(),
+        form(),
+        form(),
+    ])]))
+    .await;
+
+    assert_eq!(
+        error,
+        r#"panel "admin", page "settings": more than one component has the key "settings", so give one of them another key()"#,
+    );
+}
+
+#[laravel::test]
+async fn a_simple_repeater_with_record_identity_is_reported() {
+    let settings = Form::new("settings").schema([Repeater::new("emails")
+        .simple(TextInput::new("email"))
+        .record_identity(true)]);
+    let error =
+        boot_error(Panel::new("admin").pages([Page::new("settings").schema([settings])])).await;
+
+    assert_eq!(
+        error,
+        r#"panel "admin", page "settings", form "settings", field "emails": it has simple() with relationship() or record_identity(), which need items that are objects"#,
+    );
+}

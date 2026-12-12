@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 
-# Runs the checks CI runs for Filament for Rust, Filament for Go, or the shared frontend.
+# Runs the checks CI runs for Neo's Laravel implementations or shared frontend.
 #
-# Usage: bin/check rust|go|ui [--db sqlite|mysql|mariadb|pgsql]
+# Usage: bin/check laravel-php|laravel-rust|laravel-go|ui|docs [--db sqlite|mysql|mariadb|pgsql]
 #
-# `--db` (or the `CHECK_DB` environment variable) runs only the Rust or Go tests, against
+# `--db` (or the `CHECK_DB` environment variable) runs only the Laravel Rust or Laravel Go tests, against
 # that database, as CI's database jobs do. In an orb, start it first with
 # `.agents/database start <db>`. Set `DB_PASSWORD` if the database's root user has one.
-# Formatting is not checked: CI commits it on 5.x.
+# Standalone formatter checks are skipped: CI commits their output on 5.x.
 
 set -euo pipefail
 
@@ -16,7 +16,7 @@ stack="${1:-}"
 database="${CHECK_DB:-sqlite}"
 
 usage() {
-    echo 'Usage: bin/check rust|go|ui [--db sqlite|mysql|mariadb|pgsql]' >&2
+    echo 'Usage: bin/check laravel-php|laravel-rust|laravel-go|ui|docs [--db sqlite|mysql|mariadb|pgsql]' >&2
     exit 1
 }
 
@@ -46,68 +46,108 @@ check_frontend() {
     step "$1" npm run build
 }
 
+check_php() {
+    local package
+
+    step laravel-php/demo php -r 'file_exists(".env") || copy(".env.example", ".env");'
+
+    for package in laravel-php/filament laravel-php/demo; do
+        step "$package" composer install --prefer-dist --no-interaction
+        step "$package" composer validate --strict
+        step "$package" composer audit --locked
+    done
+
+    if ! grep -Eq '^APP_KEY=.+' "$repository_root/laravel-php/demo/.env"; then
+        step laravel-php/demo php artisan key:generate --no-interaction
+    fi
+
+    step laravel-php/demo npm ci
+    check_frontend laravel-php/demo
+
+    for package in laravel-php/filament laravel-php/demo; do
+        step "$package" composer test
+        step "$package" composer analyse
+    done
+    step . python3 .agents/skills/writing-neo-docs/scripts/check-php-examples.py
+}
+
 check_rust() {
     if [[ "$database" != sqlite ]]; then
         DB_CONNECTION="$database" DATABASE_URL="$(database_url)"
         export DB_CONNECTION DATABASE_URL
-        step rust/filament cargo test --locked
-        step rust/demo cargo test --locked
+        step laravel-rust/filament cargo test --locked --all-features
+        step laravel-rust/demo cargo test --locked
         return
     fi
 
     # The package tests use an in-memory SQLite database.
-    step rust/filament cargo clippy --locked --all-targets -- -D warnings
-    step rust/filament cargo test --locked
-    step rust/filament env RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps
-    step rust/filament cargo deny check
-    step rust/demo npm ci
-    step rust/demo cargo clippy --locked --all-targets -- -D warnings
-    step rust/demo env DB_CONNECTION=sqlite DATABASE_URL='sqlite://storage/app/database.sqlite?mode=rwc' cargo test --locked
-    step rust/demo env RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps
-    step rust/demo cargo deny --config ../filament/deny.toml check
-    check_frontend rust/demo
+    step laravel-rust/filament cargo clippy --locked --all-targets --all-features -- -D warnings
+    step laravel-rust/filament cargo test --locked --all-features
+    step laravel-rust/filament env RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps
+    # Rustdoc does not enable the test dependencies' database drivers.
+    step laravel-rust/filament env RUSTDOCFLAGS='-D warnings' cargo doc --locked --all-features --features laravel/database-sqlite --no-deps
+    step laravel-rust/filament cargo deny check
+    step laravel-rust/demo npm ci
+    step laravel-rust/demo cargo clippy --locked --all-targets -- -D warnings
+    step laravel-rust/demo env DB_CONNECTION=sqlite DATABASE_URL='sqlite::memory:' cargo test --locked
+    step laravel-rust/demo env RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps
+    step laravel-rust/demo cargo deny --config ../filament/deny.toml check
+    check_frontend laravel-rust/demo
+    step . python3 .agents/skills/writing-neo-docs/scripts/check-rust-examples.py
 }
 
 check_go() {
-    # `go/tools/go.mod` pins golangci-lint and govulncheck.
+    # `laravel-go/tools/go.mod` pins golangci-lint and govulncheck.
     local tool=(go tool -modfile=../tools/go.mod)
 
     if [[ "$database" != sqlite ]]; then
         DATABASE_URL="$(database_url)"
         export DATABASE_URL
-        step go/filament go test -race ./...
-        step go/demo go test -race ./...
+        step laravel-go/filament go test -race ./...
+        step laravel-go/demo go test -race ./...
         return
     fi
 
     # The package tests use an in-memory SQLite database.
-    step go/filament "${tool[@]}" golangci-lint run ./...
-    step go/filament go test -race ./...
-    step go/filament "${tool[@]}" govulncheck ./...
-    step go/demo npm ci
-    step go/demo "${tool[@]}" golangci-lint run ./...
-    step go/demo env DATABASE_URL=sqlite:storage/database.sqlite go test -race ./...
-    step go/demo "${tool[@]}" govulncheck ./...
-    check_frontend go/demo
+    step laravel-go/filament "${tool[@]}" golangci-lint run ./...
+    step laravel-go/filament go test -race ./...
+    step laravel-go/filament "${tool[@]}" govulncheck ./...
+    step laravel-go/demo npm ci
+    step laravel-go/demo "${tool[@]}" golangci-lint run ./...
+    step laravel-go/demo env DATABASE_URL=sqlite:storage/database.sqlite go test -race ./...
+    step laravel-go/demo "${tool[@]}" govulncheck ./...
+    check_frontend laravel-go/demo
+    step . python3 .agents/skills/writing-neo-docs/scripts/check-go-examples.py
 }
 
 check_ui() {
     local demo
 
-    # Rust and Go check their responses against this schema in the conformance tests.
+    # All three Neo backends check their responses against this schema in the conformance tests.
     step conformance npm ci --ignore-scripts
     step conformance npm run schema:check
 
-    # Both demos type-check and build the shared frontend.
-    for demo in rust/demo go/demo; do
+    step ui npm ci --ignore-scripts
+    step ui npm run types:check
+    step ui npm run lint
+
+    # Each Neo demo type-checks and builds the shared frontend.
+    for demo in laravel-php/demo laravel-rust/demo laravel-go/demo; do
         step "$demo" npm ci
+        step "$demo" node --test ../../ui/tests/css-build.js
         check_frontend "$demo"
     done
 
     step . node --test 'ui/**/*.test.*'
+    step . python3 .agents/skills/writing-neo-docs/scripts/check-typescript-examples.py
 }
 
-[[ "$stack" == rust || "$stack" == go || "$stack" == ui ]] || usage
+check_docs() {
+    step . python3 bin/docs/test.py
+    step . python3 bin/docs/check.py
+}
+
+[[ "$stack" == laravel-php || "$stack" == laravel-rust || "$stack" == laravel-go || "$stack" == ui || "$stack" == docs ]] || usage
 shift
 
 while (( $# > 0 )); do
@@ -120,8 +160,8 @@ while (( $# > 0 )); do
 done
 
 case "$stack:$database" in
-    rust:sqlite | rust:mysql | rust:mariadb | rust:pgsql | go:sqlite | go:mysql | go:mariadb | go:pgsql | ui:sqlite) ;;
+    laravel-php:sqlite | laravel-rust:sqlite | laravel-rust:mysql | laravel-rust:mariadb | laravel-rust:pgsql | laravel-go:sqlite | laravel-go:mysql | laravel-go:mariadb | laravel-go:pgsql | ui:sqlite | docs:sqlite) ;;
     *) usage ;;
 esac
 
-"check_$stack"
+"check_${stack#laravel-}"

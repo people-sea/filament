@@ -1,0 +1,307 @@
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+use laravel::http::Request;
+use serde_json::{Map, Value};
+
+use crate::forms::{FormState, item_keys, relative};
+use crate::subject::{Replacement, Scope};
+use crate::tree::Memo;
+
+/// What a callback runs with, such as a select's options closure: the request, and the values
+/// of the form around the component. Callbacks take it as their only argument besides their own
+/// input, so Filament can add to it without changing their signatures.
+///
+/// Within one request, the callbacks that work out a form's components and whether its fields
+/// are hidden or disabled run once each time the values change, not once for each field or item,
+/// and a form fills once. A submit that succeeded runs them again.
+///
+/// Read the logged-in user from the request. For example, show a field only to authenticated
+/// users:
+///
+/// ```no_run
+/// use filament::Context;
+/// use filament::forms::TextInput;
+///
+/// # fn example<User: laravel::auth::Authenticatable>() -> TextInput {
+/// TextInput::new("internal_notes")
+///     .visible(|context: Context| async move {
+///         Ok(context.request().user::<User>().await?.is_some())
+///     })
+/// # }
+/// ```
+///
+/// Authentication alone does not grant access to a record. Authorize the user before querying
+/// with values from the form.
+#[derive(Clone, Debug)]
+pub struct Context {
+    pub(crate) subject: Option<Arc<Scope>>,
+    pub(crate) item_subjects: Arc<HashMap<String, Option<Arc<Scope>>>>,
+    pub(crate) replacement: Option<Replacement>,
+    request: Arc<Request>,
+    state: FormState,
+    old: Value,
+    item: Option<(String, usize)>,
+    /// The levels of the state path of the container around the component, which
+    /// [`Context::get`] and [`Context::set`] read relative paths from.
+    container: Arc<[String]>,
+    /// What the request worked out about its forms, which every context of the request shares.
+    memo: Arc<Memo>,
+    /// Whether a component around the form, outside it, is disabled, which disables the form's
+    /// fields.
+    disabled: bool,
+    /// The state paths of the form's fields with items, which expressions read as their
+    /// item keys.
+    items: Arc<BTreeSet<String>>,
+    /// The state paths whose values the browser doesn't get, which expressions read as `null`.
+    withheld: Arc<BTreeSet<String>>,
+    /// The declared field paths in a resolved form. Other paths read as `null` in expressions.
+    field_paths: Option<Arc<BTreeSet<String>>>,
+}
+
+impl Context {
+    pub(crate) fn new(request: Request) -> Self {
+        Self {
+            subject: None,
+            item_subjects: Arc::default(),
+            replacement: None,
+            request: Arc::new(request),
+            state: FormState::default(),
+            old: Value::Null,
+            item: None,
+            container: Arc::from([]),
+            memo: Arc::default(),
+            disabled: false,
+            items: Arc::default(),
+            withheld: Arc::default(),
+            field_paths: None,
+        }
+    }
+
+    pub(crate) fn with_subject(&self, subject: Option<Arc<Scope>>) -> Self {
+        Self {
+            subject,
+            replacement: None,
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn writing(&self) -> Self {
+        Self {
+            replacement: Some(Arc::default()),
+            ..self.clone()
+        }
+    }
+
+    /// The same request and container with its own copy of `values` as the form's state.
+    pub(crate) fn with_state(&self, values: impl Into<Arc<Map<String, Value>>>) -> Self {
+        Self {
+            subject: self.subject.clone(),
+            item_subjects: Arc::clone(&self.item_subjects),
+            replacement: None,
+            request: Arc::clone(&self.request),
+            state: FormState::new(values),
+            old: Value::Null,
+            item: self.item.clone(),
+            container: Arc::clone(&self.container),
+            memo: Arc::clone(&self.memo),
+            disabled: self.disabled,
+            items: Arc::clone(&self.items),
+            withheld: Arc::clone(&self.withheld),
+            field_paths: self.field_paths.clone(),
+        }
+    }
+
+    pub(crate) fn with_item(&self, key: &str, index: usize) -> Self {
+        Self {
+            item: Some((key.to_owned(), index)),
+            ..self.clone()
+        }
+    }
+
+    /// The stable key of the item whose schema is being resolved.
+    #[must_use]
+    pub fn item_key(&self) -> Option<&str> {
+        self.item.as_ref().map(|(key, _)| key.as_str())
+    }
+
+    /// The zero-based position of the item whose schema is being resolved.
+    #[must_use]
+    pub fn item_index(&self) -> Option<usize> {
+        self.item.as_ref().map(|(_, index)| *index)
+    }
+
+    /// The same context for a form inside a component that's disabled, when `disabled`.
+    pub(crate) fn disabled_around(&self, disabled: bool) -> Self {
+        Self {
+            disabled: self.disabled || disabled,
+            ..self.clone()
+        }
+    }
+
+    /// Whether a component around the form, outside it, is disabled.
+    pub(crate) fn disabled_outside(&self) -> bool {
+        self.disabled
+    }
+
+    /// What the request worked out about its forms.
+    pub(crate) fn memo(&self) -> &Memo {
+        &self.memo
+    }
+
+    /// The same request, sharing `state` instead of a copy, for settings that read the state
+    /// without changing it.
+    pub(crate) fn sharing(&self, state: &FormState) -> Self {
+        Self {
+            state: state.clone(),
+            ..self.clone()
+        }
+    }
+
+    /// The same request and state, for a component inside the container whose state path has
+    /// the levels `container`.
+    pub(crate) fn at(&self, container: &[String]) -> Self {
+        Self {
+            container: Arc::from(container),
+            ..self.clone()
+        }
+    }
+
+    /// The same request and state, in a form whose fields with items are at `items`, and
+    /// whose values at `withheld` the browser doesn't get. When present, `field_paths` limits
+    /// expression reads to declared fields, matching the browser's flat state.
+    pub(crate) fn with_paths(
+        &self,
+        items: Arc<BTreeSet<String>>,
+        withheld: Arc<BTreeSet<String>>,
+        field_paths: Option<Arc<BTreeSet<String>>>,
+    ) -> Self {
+        Self {
+            items,
+            withheld,
+            field_paths,
+            ..self.clone()
+        }
+    }
+
+    /// The value at the state path `path` relative to the component's container as the browser
+    /// holds it, for expressions: a field with items holds its item keys in order, and a value
+    /// the browser doesn't get, a field's hidden by a fixed value or a closure, is `null`.
+    pub(crate) fn browser_value(&self, path: &str) -> Value {
+        let path = relative(&self.container, &[], path);
+
+        if self.withheld.contains(&path)
+            || self
+                .field_paths
+                .as_ref()
+                .is_some_and(|paths| !paths.contains(&path))
+        {
+            return Value::Null;
+        }
+
+        let value = self.state.get(&path);
+
+        if self.items.contains(&path) {
+            return Value::Array(item_keys(&value).map(Value::String).collect());
+        }
+
+        value
+    }
+
+    /// The same request and state, for the `after_state_updated()` hook of a field whose value
+    /// was `old` before the change.
+    pub(crate) fn with_old(&self, old: Value) -> Self {
+        Self {
+            old,
+            ..self.clone()
+        }
+    }
+
+    /// The levels of the state path of the container around the component.
+    pub(crate) fn container_levels(&self) -> &[String] {
+        &self.container
+    }
+
+    /// The state path of the container around the component.
+    pub(crate) fn container(&self) -> String {
+        self.container.join(".")
+    }
+
+    /// The current request.
+    #[must_use]
+    pub fn request(&self) -> &Request {
+        &self.request
+    }
+
+    /// The values of the form around the component, which are empty outside a form. They come
+    /// from the browser unvalidated, so authorize with [`Context::request`] before querying with
+    /// them.
+    #[must_use]
+    pub fn state(&self) -> &FormState {
+        &self.state
+    }
+
+    /// The value at the state path `path` relative to the component's container, such as a sibling
+    /// field's name, or `null` when the form has none. Each leading `../` leaves one level of the
+    /// container, such as a repeater item, and a leading `/` starts from the form. Outside
+    /// repeaters and components with a `state_path()`, it reads the same as [`Context::state`].
+    ///
+    /// ```no_run
+    /// use filament::Context;
+    /// use filament::forms::TextInput;
+    ///
+    /// // In a repeater item: the item's quantity, and the discount beside the repeater.
+    /// TextInput::new("total")
+    ///     .placeholder(|context: Context| async move {
+    ///         let quantity = context.get_string("quantity").unwrap_or_default();
+    ///         let discount = context.get_string("../../discount").unwrap_or_default();
+    ///
+    ///         Ok(format!("{quantity} less {discount}"))
+    ///     });
+    /// ```
+    #[must_use]
+    pub fn get(&self, path: &str) -> Value {
+        self.state.get(&relative(&self.container, &[], path))
+    }
+
+    /// The text value at the state path `path` relative to the component's container, as
+    /// [`Context::get`] reads it, or `None` when it's empty or not text.
+    #[must_use]
+    pub fn get_string(&self, path: &str) -> Option<String> {
+        self.state.get_string(&relative(&self.container, &[], path))
+    }
+
+    /// Sets the value at the state path `path` relative to the component's container, as
+    /// [`Context::get`] reads it.
+    pub fn set(&self, path: &str, value: impl Into<Value>) {
+        self.state.set(relative(&self.container, &[], path), value);
+    }
+
+    /// In an `after_state_updated()` hook, the field's value before the change: the value the
+    /// server last saw, or `null` when the browser didn't send one. Elsewhere it's `null`. Like
+    /// the state, it comes from the browser, so use it to compare values, such as to keep a slug
+    /// the user edited, and not to authorize anything.
+    ///
+    /// ```no_run
+    /// use filament::Context;
+    /// use filament::forms::TextInput;
+    ///
+    /// TextInput::new("title")
+    ///     .after_state_updated(|context: Context| async move {
+    ///         let slug = |title: &str| title.to_lowercase().replace(' ', "-");
+    ///         let state = context.state();
+    ///         let old_title = context.old().as_str().unwrap_or_default();
+    ///
+    ///         // Preserve a slug the user has edited.
+    ///         if state.get_string("slug").unwrap_or_default() == slug(old_title) {
+    ///             state.set("slug", slug(&state.get_string("title").unwrap_or_default()));
+    ///         }
+    ///
+    ///         Ok(())
+    ///     });
+    /// ```
+    #[must_use]
+    pub fn old(&self) -> &Value {
+        &self.old
+    }
+}

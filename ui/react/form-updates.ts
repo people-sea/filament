@@ -4,7 +4,9 @@ import type {
     SchemaComponent,
 } from '../core/contract'
 import { sameValue } from '../core/expression'
+import { ownValue } from '../core/object'
 import { MethodError } from './method-error'
+import { replaceNodes } from './replace-nodes'
 
 /** What a form sends with one of its writing methods. */
 export interface WriteRequest {
@@ -33,8 +35,13 @@ type Call = Pick<WriteRequest, 'component' | 'method' | 'arguments'>
 export interface FormUpdatesOptions {
     /** The form's values now, by state path. */
     values: () => Record<string, FormValue>
-    /** Sets the form's values at once. */
-    setValues: (values: Record<string, FormValue>) => void
+    /** The current schema, including identity metadata omitted by partial renders. */
+    schema?: () => SchemaComponent[]
+    /** Sets values against the returned schema at once, before queued requests read them. */
+    setValues: (
+        values: Record<string, FormValue>,
+        schema: SchemaComponent[],
+    ) => void
     /** Posts a request and resolves to the server's response. */
     send: (
         request: WriteRequest,
@@ -57,6 +64,8 @@ export interface FormUpdatesOptions {
 
 /** How long an update may take before it fails, so a live field can retry. */
 const updateTimeout = 30_000
+
+class FormResponseError extends Error {}
 
 /**
  * Sends a form's changes to the server through its writing methods:
@@ -163,7 +172,11 @@ export class FormUpdates {
         const sent = this.options.values()
 
         this.changes = this.changes.filter(
-            (name) => !sameValue(sent[name], this.serverValues[name]),
+            (name) =>
+                !sameValue(
+                    ownValue(sent, name),
+                    ownValue(this.serverValues, name),
+                ),
         )
 
         const updated = this.changes
@@ -212,7 +225,7 @@ export class FormUpdates {
                     old: Object.fromEntries(
                         updated.map((name) => [
                             name,
-                            this.serverValues[name] ?? null,
+                            ownValue(this.serverValues, name) ?? null,
                         ]),
                     ),
                 },
@@ -246,51 +259,79 @@ export class FormUpdates {
 
         // The form may have unmounted while the response was read.
         this.destroyed.signal.throwIfAborted()
-        this.options.succeeded()
 
-        this.showsRefusal = false
+        try {
+            // A submit's response holds every value as it loads again, so the
+            // values it doesn't hold go; an update's, only those its hooks
+            // changed.
+            const reloaded = response.submitted?.state
+            const schema = response.submitted?.schema ?? response.schema
+            const returnedSchema =
+                schema ??
+                (this.options.schema
+                    ? replaceNodes(this.options.schema(), response.nodes ?? {})
+                    : Object.values(response.nodes ?? {}))
 
-        // A submit's response holds every value as it loads again, so the
-        // values it doesn't hold go; an update's, only those its hooks
-        // changed.
-        const reloaded = response.submitted?.state
-
-        if (reloaded) {
-            this.serverValues = reloaded
-            this.options.setValues(
-                mergeReloadedState(this.options.values(), sent, reloaded),
-            )
-        } else {
-            const changes = response.state ?? {}
-            const changedNames = Object.keys(changes)
-            this.serverValues = withoutRemovedItems(
-                { ...sent, ...changes },
-                sent,
-                changedNames,
-            )
-
-            if (changedNames.length > 0) {
-                const current = this.options.values()
-
+            if (reloaded) {
+                this.serverValues = reloaded
                 this.options.setValues(
-                    withoutRemovedItems(
-                        mergeReturnedState(current, sent, changes),
-                        current,
-                        changedNames,
+                    mergeReloadedState(
+                        this.options.values(),
+                        sent,
+                        reloaded,
+                        returnedSchema,
                     ),
+                    returnedSchema,
                 )
+            } else {
+                const changes = response.state ?? {}
+                const changedNames = Object.keys(changes)
+                this.serverValues = withoutRemovedItems(
+                    mergeReturnedState(sent, sent, changes, returnedSchema),
+                    sent,
+                    changedNames,
+                )
+
+                if (changedNames.length > 0) {
+                    const current = this.options.values()
+
+                    this.options.setValues(
+                        withoutRemovedItems(
+                            mergeReturnedState(
+                                current,
+                                sent,
+                                changes,
+                                returnedSchema,
+                            ),
+                            current,
+                            changedNames,
+                        ),
+                        returnedSchema,
+                    )
+                }
             }
+
+            if (schema) {
+                this.options.render({ schema })
+            } else if (response.nodes) {
+                this.options.render({ nodes: response.nodes })
+            }
+
+            this.showsRefusal = false
+            this.options.succeeded()
+
+            return response
+        } catch (error) {
+            const failure = new FormResponseError(
+                "The form couldn't be updated. Reload the page to continue.",
+                { cause: error },
+            )
+            // The server already processed the request. Stop queued writes
+            // rather than retry against a response the form couldn't apply.
+            this.destroyed.abort(failure)
+            this.options.failed(failure)
+            throw failure
         }
-
-        const schema = response.submitted?.schema ?? response.schema
-
-        if (schema) {
-            this.options.render({ schema })
-        } else if (response.nodes) {
-            this.options.render({ nodes: response.nodes })
-        }
-
-        return response
     }
 }
 
@@ -328,6 +369,10 @@ function refusedMethod(error: unknown): boolean {
 
 /** What the form shows when sending its changes fails with `error`. */
 export function failureMessage(error: unknown): string {
+    if (error instanceof FormResponseError) {
+        return error.message
+    }
+
     if (error instanceof MethodError) {
         // Laravel's status for a CSRF token that expired with the session.
         if (error.status === 419) {
@@ -353,22 +398,26 @@ export function failureMessage(error: unknown): string {
 /**
  * The form's values after a response: the server's value for each field the
  * user left alone while the request ran, and the user's own value for each
- * field they edited meanwhile, which `sent` no longer matches.
+ * field they edited meanwhile, which `sent` no longer matches. An item whose
+ * identity changed is replaced in full, including its nested values.
  */
 export function mergeReturnedState(
     current: Record<string, FormValue>,
     sent: Record<string, FormValue>,
     returned: Record<string, FormValue>,
+    schema: SchemaComponent[] = [],
 ): Record<string, FormValue> {
-    const merged = { ...current }
-
-    for (const [name, value] of Object.entries(returned)) {
-        if (sameValue(current[name], sent[name])) {
-            merged[name] = value
-        }
-    }
-
-    return merged
+    const replaced = replacedItems(sent, returned, schema)
+    return Object.fromEntries([
+        ...Object.entries(current).filter(
+            ([name]) => !replaced.some((prefix) => name.startsWith(prefix)),
+        ),
+        ...Object.entries(returned).filter(
+            ([name]) =>
+                sameValue(ownValue(current, name), ownValue(sent, name)) ||
+                replaced.some((prefix) => name.startsWith(prefix)),
+        ),
+    ])
 }
 
 /**
@@ -376,28 +425,79 @@ export function mergeReturnedState(
  * fields it holds, each with the server's value, except a field the user
  * edited while the request ran, which `sent` no longer matches. Under a
  * list whose items the reload changed, such as a repeater keyed again, an
- * item key may now be another item's, so the server's values win there.
+ * item key may now be another item's, so the server's values win there,
+ * as they do under an item whose record identity changed.
  */
 export function mergeReloadedState(
     current: Record<string, FormValue>,
     sent: Record<string, FormValue>,
     reloaded: Record<string, FormValue>,
+    schema: SchemaComponent[] = [],
 ): Record<string, FormValue> {
+    const replaced = replacedItems(sent, reloaded, schema)
     const changedLists = Object.keys(reloaded).filter(
         (name) =>
-            Array.isArray(sent[name]) && !sameValue(sent[name], reloaded[name]),
+            Array.isArray(ownValue(sent, name)) &&
+            !sameValue(ownValue(sent, name), reloaded[name]),
     )
 
     return Object.fromEntries(
         Object.entries(reloaded).map(([name, value]) => [
             name,
             !Object.hasOwn(current, name) ||
-            sameValue(current[name], sent[name]) ||
+            sameValue(ownValue(current, name), ownValue(sent, name)) ||
+            replaced.some((prefix) => name.startsWith(prefix)) ||
             changedLists.some((list) => name.startsWith(`${list}.`))
                 ? value
                 : current[name],
         ]),
     )
+}
+
+/** The item subtree prefixes whose returned record identity differs from `sent`. */
+function replacedItems(
+    sent: Record<string, FormValue>,
+    returned: Record<string, FormValue>,
+    schema: SchemaComponent[],
+): string[] {
+    return schema.flatMap((component) => {
+        if (component.hidden) {
+            return []
+        }
+
+        const replaced: string[] = []
+
+        if (
+            'name' in component.props &&
+            typeof component.props.name === 'string' &&
+            typeof component.props.itemIdentity === 'string'
+        ) {
+            const { name, itemIdentity } = component.props
+            const prefix = `${name}.`
+            const suffix = `.${itemIdentity}`
+
+            for (const path of Object.keys(returned)) {
+                if (!path.startsWith(prefix) || !path.endsWith(suffix)) {
+                    continue
+                }
+
+                const item = path.slice(prefix.length, -suffix.length)
+
+                if (
+                    item &&
+                    !item.includes('.') &&
+                    !sameValue(ownValue(sent, path), returned[path])
+                ) {
+                    replaced.push(`${prefix}${item}.`)
+                }
+            }
+        }
+
+        return [
+            ...replaced,
+            ...replacedItems(sent, returned, component.schema ?? []),
+        ]
+    })
 }
 
 /**
@@ -411,8 +511,8 @@ export function withoutRemovedItems(
     names: string[],
 ): Record<string, FormValue> {
     const removed = names.flatMap((name) => {
-        const before = previous[name]
-        const after = values[name]
+        const before = ownValue(previous, name)
+        const after = ownValue(values, name)
 
         if (!Array.isArray(before)) {
             return []

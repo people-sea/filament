@@ -338,7 +338,7 @@ trait CanOpenModal
 
         $actions = [];
 
-        if ($submitAction = $this->getModalSubmitAction()) {
+        if (($submitAction = $this->getModalSubmitAction()) instanceof Action) {
             $actions['submit'] = $submitAction;
         }
 
@@ -347,7 +347,7 @@ trait CanOpenModal
             ...$this->getExtraModalFooterActions(),
         ];
 
-        if ($cancelAction = $this->getModalCancelAction()) {
+        if (($cancelAction = $this->getModalCancelAction()) instanceof Action) {
             $actions['cancel'] = $cancelAction;
         }
 

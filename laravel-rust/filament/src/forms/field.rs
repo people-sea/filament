@@ -1,0 +1,802 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use laravel::validation::Rule;
+use serde_json::{Map, Value, json};
+
+use super::{
+    AfterStateUpdated, BoxFuture, CallbackFuture, FieldName, FormState, Limit, default_label,
+    item_keys, non_empty, skeleton,
+};
+use crate::props::{Prop, Props};
+use crate::schema::{Component, Inner, Method, Node, Schema};
+use crate::tree::{Inherited, OwnFlags, Resolution};
+use crate::{Context, Subject};
+
+pub(crate) type TransformFn = Arc<dyn Fn(Context, Value) -> CallbackFuture<Value> + Send + Sync>;
+
+/// A field's `fill_using()` or `submit_using()` callback.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct FieldTransform(pub(crate) TransformFn);
+
+impl FieldTransform {
+    #[doc(hidden)]
+    pub fn new<F, Fut>(transform: F) -> Self
+    where
+        F: Fn(Context, Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = laravel::Result<Value>> + Send + 'static,
+    {
+        Self(Arc::new(move |context, value| {
+            Box::pin(transform(context, value))
+        }))
+    }
+}
+
+impl fmt::Debug for FieldTransform {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FieldTransform")
+            .finish_non_exhaustive()
+    }
+}
+
+/// The most items a field with items holds from a request, unless its `max_items()` sets another.
+pub const DEFAULT_MAX_ITEMS: usize = 100;
+
+/// A field: a component whose value its form holds, validates and submits. Filament's own
+/// fields implement it, and so does a custom field:
+///
+/// ```no_run
+/// use filament::forms::{BoxFuture, Field, FieldBase, FieldName, ResolvedField};
+/// use filament::props::{Prop, Props};
+/// use filament::{Context, field_builders};
+///
+/// #[derive(Clone, Debug)]
+/// pub struct Rating {
+///     field: FieldBase,
+///     stars: Prop<u8>,
+/// }
+///
+/// impl Rating {
+///     pub fn new(name: impl Into<FieldName>) -> Self {
+///         Self {
+///             field: FieldBase::new("rating", name),
+///             stars: Prop::fixed(5),
+///         }
+///     }
+///
+///     /// Sets how many stars the user chooses from: a number, a closure, or an
+///     /// [`Expression`](filament::expression::Expression) that the browser follows.
+///     pub fn stars(mut self, stars: impl Into<Prop<u8>>) -> Self {
+///         self.stars = stars.into();
+///         self
+///     }
+/// }
+///
+/// impl Field for Rating {
+///     fn base(&self) -> &FieldBase {
+///         &self.field
+///     }
+///
+///     fn base_mut(&mut self) -> &mut FieldBase {
+///         &mut self.field
+///     }
+///
+///     fn props<'a>(&'a self, context: &'a Context, _: &'a ResolvedField) -> BoxFuture<'a, Props> {
+///         Box::pin(
+///             Props::new()
+///                 .prop("stars", &self.stars, context),
+///         )
+///     }
+/// }
+///
+/// field_builders!(Rating);
+/// ```
+///
+/// [`field_builders!`](crate::field_builders) gives it the builders every field has, such as
+/// `label()`, `required()`, `live()` and `after_state_updated()`, and the form handles what
+/// they set: hiding, disabling, hooks, live updates and partial renders. Its React component,
+/// registered under the type given to [`FieldBase::new`], receives the props that every field
+/// has (`name`, `label`, `helperText`, `required`, `disabled` and `live`)
+/// and those [`Field::props`] returns. The other methods have defaults that suit a field
+/// holding one value, which a field overrides to hold, convert, validate or call something
+/// else.
+///
+/// Each method that takes a [`Context`] gets the request and a copy of the form's state, at
+/// the component around the field, so [`Context::get`] reads its siblings. They only read: what
+/// they set is dropped.
+pub trait Field: fmt::Debug + Send + Sync + 'static {
+    /// What the field has in common with every other field.
+    fn base(&self) -> &FieldBase;
+
+    /// What the field has in common with every other field, for its builders to change.
+    fn base_mut(&mut self) -> &mut FieldBase;
+
+    /// The props of the field's React component, besides those every field has, for the form's
+    /// state in `context` and the field's shared settings `field`, built with [`Props`] so the
+    /// browser follows its settings' [`Expression`](crate::expression::Expression)s. It isn't called while the
+    /// field is hidden, unless an `Expression` hides it.
+    fn props<'a>(&'a self, context: &'a Context, field: &'a ResolvedField) -> BoxFuture<'a, Props>;
+
+    /// The value the field starts with when the form fills none, in its browser representation.
+    /// `null` by default. An app's `fill_using()` may transform it, after which
+    /// [`Field::browser_state`] normalizes the result.
+    fn default_state<'a>(&'a self, context: &'a Context) -> BoxFuture<'a, Value> {
+        let _ = context;
+        Box::pin(async { Ok(Value::Null) })
+    }
+
+    /// A value the form filled, or a hook's `old` value, converted to the type the field's
+    /// React component sends back, such as a number to the text a text input holds. Unchanged
+    /// by default.
+    fn browser_state<'a>(&'a self, context: &'a Context, value: Value) -> BoxFuture<'a, Value> {
+        let _ = context;
+        Box::pin(async { Ok(value) })
+    }
+
+    /// The valid value converted to the one the submit handler receives, such as an empty text
+    /// to `null`. Unchanged by default. An app's `submit_using()` runs after it.
+    fn submitted_state<'a>(&'a self, context: &'a Context, value: Value) -> BoxFuture<'a, Value> {
+        let _ = context;
+        Box::pin(async { Ok(value) })
+    }
+
+    /// The validation message for `value`, which comes from the browser, or `None` when it's
+    /// valid. By default, a required field needs a value that isn't blank, as
+    /// [`ResolvedField::required_error`] says.
+    fn validate_state<'a>(
+        &'a self,
+        context: &'a Context,
+        value: &'a Value,
+        field: &'a ResolvedField,
+    ) -> BoxFuture<'a, Option<String>> {
+        let _ = context;
+        Box::pin(async move { Ok(field.required_error(value)) })
+    }
+
+    /// The methods the field's React component calls, by name, made with [`Method::new`] or
+    /// [`Method::write`], such as a select's `search`. None by default.
+    fn methods(&self) -> BTreeMap<String, Method> {
+        BTreeMap::new()
+    }
+
+    /// Each problem with the field's setup, as a sentence about the field. The panel reports
+    /// these at startup. None by default.
+    fn problems(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The components inside each of the field's items, for a field whose value is a list of
+    /// items, such as a [`Repeater`](super::Repeater), or `None` for a field with one value, as
+    /// by default. The form then holds the value as items keyed in order, fills them from a
+    /// list or an object, sends the browser the item keys in order at the field's state path
+    /// and each item's values under `<state path>.<item key>`, renders a `repeater-item` node
+    /// for each item, and submits them as a list. [`Field::browser_state`],
+    /// [`Field::default_state`] and [`Field::submitted_state`] aren't called.
+    /// Return `Some` even for an empty schema to keep collection semantics. Its columns
+    /// configure each item's children, not the list of items. A callback resolves inside each
+    /// item, with its subject and current values, and is skipped during startup checks.
+    fn item_schema(&self) -> Option<&Prop<Schema>> {
+        None
+    }
+
+    /// The name of the one field each item holds, for a field with [`Field::item_schema`] whose
+    /// value is a flat list of that field's values, such as a simple [`Repeater`](super::Repeater),
+    /// or `None` for a list of objects, as by default. The form fills each item from one value,
+    /// holding it under this name, and submits each item as its value.
+    fn simple_item(&self) -> Option<&str> {
+        None
+    }
+
+    /// The props of one item's `repeater-item` node besides its `item` key, for a field with
+    /// [`Field::item_schema`], built with [`Props`] so the browser follows their
+    /// [`Expression`](crate::expression::Expression)s. `context` is inside the item, so
+    /// [`Context::get`] reads its fields, such as `context.get("status")`. None by default.
+    fn item_props<'a>(&'a self, context: &'a Context) -> BoxFuture<'a, Props> {
+        let _ = context;
+        Box::pin(async { Ok(Props::new()) })
+    }
+
+    /// An untrusted identity selector carried with each item, separate from its browser key.
+    /// The form preserves it without rendering an input. `ModelPersistence` must resolve and authorize it.
+    fn item_identity(&self) -> Option<&str> {
+        #[cfg(feature = "database")]
+        if self.base().relationship.is_some() {
+            return Some("_record");
+        }
+        None
+    }
+}
+
+impl<F: Field> From<F> for Component {
+    fn from(field: F) -> Self {
+        Component(Arc::new(Inner::Field(Arc::new(field))))
+    }
+}
+
+/// What every field has, whatever its type, which [`field_builders!`](crate::field_builders)
+/// sets: its type, name, key, label and the rest. A field keeps one and returns it from
+/// [`Field::base`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct FieldBase {
+    #[cfg(feature = "database")]
+    pub(crate) attribute: Option<crate::persistence::model::ColumnBinding>,
+    #[cfg(feature = "database")]
+    pub(crate) relationship: Option<crate::persistence::model::RelationshipSubject>,
+    #[doc(hidden)]
+    pub subject: Option<Subject>,
+    /// The `type` of the field's React component.
+    #[doc(hidden)]
+    pub kind: String,
+    /// The state path given to `new()`, relative to the components around the field.
+    #[doc(hidden)]
+    pub name: String,
+    /// The key given to `key()`, or `None` to use the name.
+    #[doc(hidden)]
+    pub key: Option<String>,
+    #[doc(hidden)]
+    pub label: Prop<String>,
+    #[doc(hidden)]
+    pub helper_text: Prop<String>,
+    #[doc(hidden)]
+    pub required: Prop<bool>,
+    #[doc(hidden)]
+    pub disabled: Prop<bool>,
+    #[doc(hidden)]
+    pub hidden: Prop<bool>,
+    #[doc(hidden)]
+    pub submitted: Prop<bool>,
+    #[doc(hidden)]
+    pub submitted_when_hidden: Prop<bool>,
+    #[doc(hidden)]
+    pub submitted_when_disabled: Prop<bool>,
+    #[doc(hidden)]
+    pub fill_using: Option<FieldTransform>,
+    #[doc(hidden)]
+    pub submit_using: Option<FieldTransform>,
+    #[doc(hidden)]
+    pub after_state_updated: Option<AfterStateUpdated>,
+    #[doc(hidden)]
+    pub live: Prop<Option<Live>>,
+    #[doc(hidden)]
+    pub renders_only_itself: Prop<bool>,
+    #[doc(hidden)]
+    pub renders_only: Prop<Vec<String>>,
+    /// The most items given to `max_items()`, or `None` for [`DEFAULT_MAX_ITEMS`].
+    #[doc(hidden)]
+    pub max_items: Option<Limit>,
+    #[doc(hidden)]
+    pub rules: Prop<Vec<Rule>>,
+    #[doc(hidden)]
+    pub validation_attribute: Prop<String>,
+    #[doc(hidden)]
+    pub validation_messages: Prop<BTreeMap<String, String>>,
+    #[doc(hidden)]
+    pub validated: Prop<bool>,
+}
+
+impl FieldBase {
+    /// The base of a field of the React component type `kind`, such as `rating`, for the form
+    /// value `name`, labelled from its name until it gets a label: `owner_id` is labelled
+    /// "Owner id".
+    pub fn new(kind: impl Into<String>, name: impl Into<FieldName>) -> Self {
+        let name = name.into();
+
+        Self {
+            #[cfg(feature = "database")]
+            attribute: name.attribute,
+            #[cfg(feature = "database")]
+            relationship: None,
+            subject: None,
+            kind: kind.into(),
+            label: Prop::fixed(default_label(&name.name)),
+            key: None,
+            name: name.name,
+            helper_text: Prop::fixed(String::new()),
+            required: Prop::fixed(false),
+            disabled: Prop::fixed(false),
+            hidden: Prop::fixed(false),
+            submitted: Prop::fixed(true),
+            submitted_when_hidden: Prop::fixed(false),
+            submitted_when_disabled: Prop::fixed(false),
+            fill_using: None,
+            submit_using: None,
+            after_state_updated: None,
+            live: Prop::fixed(None),
+            renders_only_itself: Prop::fixed(false),
+            renders_only: Prop::fixed(Vec::new()),
+            max_items: None,
+            rules: Prop::fixed(Vec::new()),
+            validation_attribute: Prop::fixed(String::new()),
+            validation_messages: Prop::fixed(BTreeMap::new()),
+            validated: Prop::fixed(true),
+        }
+    }
+
+    /// Overrides the native attribute of this field without changing its state path.
+    #[cfg(feature = "database")]
+    pub fn attribute<M, T>(&mut self, column: laravel::model::Column<M, T>)
+    where
+        FieldName: From<laravel::model::Column<M, T>>,
+    {
+        self.attribute = FieldName::from(column).attribute;
+    }
+
+    /// Connects the field's items to an owned collection relationship.
+    #[cfg(feature = "database")]
+    pub fn relationship<M: laravel::model::Model, N: laravel::model::Model>(
+        &mut self,
+        relationship: impl Into<crate::persistence::Relationship<M, N>>,
+    ) {
+        self.relationship = Some(relationship.into().into_subject(true));
+    }
+}
+
+/// How a live field sends its changes, which [`live()`](super::TextInput::live) takes:
+/// [`Live::default`] as `live(true)` does, changed by [`Live::on_blur`] and
+/// [`Live::debounce`], which combine in this value. For text, blur takes precedence over
+/// debounce; a chosen value uses debounce regardless of blur.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Live {
+    pub(crate) on_blur: bool,
+    pub(crate) debounce: Option<Duration>,
+}
+
+impl From<bool> for Prop<Option<Live>> {
+    fn from(live: bool) -> Self {
+        Self::fixed(live.then(Live::default))
+    }
+}
+
+impl From<Live> for Prop<Option<Live>> {
+    fn from(live: Live) -> Self {
+        Self::fixed(Some(live))
+    }
+}
+
+impl Live {
+    /// Sends the field's changes when the user leaves it, as
+    /// [`live_on_blur()`](super::TextInput::live_on_blur) does.
+    #[must_use]
+    pub fn on_blur(mut self) -> Self {
+        self.on_blur = true;
+        self
+    }
+
+    /// Sends the field's changes once the user stops typing for `debounce`, as
+    /// [`live_debounce()`](super::TextInput::live_debounce) does. Zero leaves the debounce to
+    /// the field.
+    #[must_use]
+    pub fn debounce(mut self, debounce: Duration) -> Self {
+        self.debounce = Some(debounce);
+        self
+    }
+}
+
+/// A field's shared settings, worked out for one request and the form's state. A field inside
+/// a hidden or disabled component is hidden or disabled too.
+#[derive(Clone, Debug)]
+pub struct ResolvedField {
+    pub(crate) path: String,
+    pub(crate) label: String,
+    pub(crate) helper_text: String,
+    pub(crate) required: bool,
+    pub(crate) disabled: bool,
+    pub(crate) hidden: bool,
+    /// The field's `validation_attribute()`, worked out only while the form validates.
+    pub(crate) validation_attribute: Option<String>,
+    /// The field's `validation_messages()`, worked out only while the form validates.
+    pub(crate) validation_messages: BTreeMap<String, String>,
+}
+
+impl ResolvedField {
+    /// The field's state path in its form, such as `address.city`, which the browser holds its
+    /// value at.
+    #[must_use]
+    pub fn state_path(&self) -> &str {
+        &self.path
+    }
+
+    /// The field's label.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Whether the field needs a value.
+    #[must_use]
+    pub fn is_required(&self) -> bool {
+        self.required
+    }
+
+    /// Whether the user can't change the field.
+    #[must_use]
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    /// How validation messages name the field. While the form validates, it's the field's
+    /// `validation_attribute()` when that isn't blank. Otherwise it's the label with the first
+    /// letter lowercased, as in "The site name field is required.", unless the second is
+    /// uppercase too, so an acronym such as "URL" or "VAT number" keeps its case.
+    #[must_use]
+    pub fn validation_label(&self) -> String {
+        if let Some(attribute) = &self.validation_attribute {
+            return attribute.clone();
+        }
+
+        let mut characters = self.label.chars();
+
+        match (characters.next(), characters.next()) {
+            (Some(first), second) if !second.is_some_and(char::is_uppercase) => first
+                .to_lowercase()
+                .chain(self.label[first.len_utf8()..].chars())
+                .collect(),
+            _ => self.label.clone(),
+        }
+    }
+
+    /// "The … field is required." when the field is required and `value` is blank: `null`, a
+    /// text of only whitespace, or an empty list or object, as Laravel's `required` rule says.
+    /// Unless the field's `validation_messages()` override it, under the `required` key.
+    #[must_use]
+    pub fn required_error(&self, value: &Value) -> Option<String> {
+        (self.required && crate::expression::blank(value))
+            .then(|| self.validation_message("required", "The :attribute field is required."))
+    }
+
+    /// The message for the failed constraint `rule`, such as `required` or `max_length`: the
+    /// field's `validation_messages()` override for it, or `default` without one or when it's
+    /// blank. `:attribute` in the message becomes [`ResolvedField::validation_label`].
+    #[must_use]
+    pub fn validation_message(&self, rule: &str, default: &str) -> String {
+        self.validation_messages
+            .get(rule)
+            .map(|message| message.replace(":attribute", &self.validation_label()))
+            .filter(|message| !message.trim().is_empty())
+            .unwrap_or_else(|| default.replace(":attribute", &self.validation_label()))
+    }
+}
+
+/// How the form uses a field, through its [`Field`] methods and the [`FieldBase`] they share.
+impl dyn Field {
+    /// The state path given to `new()`, relative to the components around the field.
+    pub(crate) fn name(&self) -> &str {
+        &self.base().name
+    }
+
+    /// The field's own key: the one `key()` set, or its name.
+    pub(crate) fn key(&self) -> &str {
+        self.base()
+            .key
+            .as_deref()
+            .filter(|key| !key.is_empty())
+            .unwrap_or(&self.base().name)
+    }
+
+    pub(crate) fn after_state_updated(&self) -> Option<&AfterStateUpdated> {
+        self.base().after_state_updated.as_ref()
+    }
+
+    /// The most items the field holds, as `max_items()` sets it, for the request in `context`,
+    /// without the form's state.
+    pub(crate) async fn max_items(&self, context: &Context) -> laravel::Result<usize> {
+        match &self.base().max_items {
+            Some(max) => max.resolve(context).await,
+            None => Ok(DEFAULT_MAX_ITEMS),
+        }
+    }
+
+    pub(crate) fn renders_only(&self) -> &Prop<Vec<String>> {
+        &self.base().renders_only
+    }
+
+    /// The keys to render again after the field's change, as the field names them, for the
+    /// `renders_only` keys `keys`, and itself when `itself`, or `None` for the whole form.
+    pub(crate) fn renders_only_keys(
+        &self,
+        mut keys: Vec<String>,
+        itself: bool,
+    ) -> Option<Vec<String>> {
+        if itself && !keys.iter().any(|wanted| wanted == self.key()) {
+            keys.insert(0, self.key().to_owned());
+        }
+
+        (!keys.is_empty()).then_some(keys)
+    }
+
+    /// The field's settings for `state`, at the state path `path`, hidden and disabled as its
+    /// own settings `own` and the components around it, `inherited`, say.
+    pub(crate) async fn resolve(
+        &self,
+        context: &Context,
+        state: &FormState,
+        path: &str,
+        inherited: &Inherited,
+        own: &OwnFlags,
+    ) -> laravel::Result<ResolvedField> {
+        let base = self.base();
+
+        Ok(ResolvedField {
+            path: path.to_owned(),
+            label: base.label.resolve_in(context, state).await?,
+            helper_text: base.helper_text.resolve_in(context, state).await?,
+            required: base.required.resolve_in(context, state).await?,
+            disabled: inherited.disabled || own.disabled,
+            hidden: inherited.hidden || own.hidden,
+            validation_attribute: None,
+            validation_messages: BTreeMap::new(),
+        })
+    }
+
+    /// `resolved` with the field's `validation_attribute()` and `validation_messages()` worked
+    /// out, for validating its value.
+    pub(crate) async fn for_validation(
+        &self,
+        context: &Context,
+        state: &FormState,
+        resolved: &ResolvedField,
+    ) -> laravel::Result<ResolvedField> {
+        let base = self.base();
+        let attribute = base.validation_attribute.resolve_in(context, state).await?;
+
+        Ok(ResolvedField {
+            validation_attribute: Some(attribute).filter(|attribute| !attribute.trim().is_empty()),
+            validation_messages: base.validation_messages.resolve_in(context, state).await?,
+            ..resolved.clone()
+        })
+    }
+
+    /// Whether the field validates while it's left out of the submission.
+    pub(crate) async fn is_validated(
+        &self,
+        context: &Context,
+        state: &FormState,
+    ) -> laravel::Result<bool> {
+        self.base().validated.resolve_in(context, state).await
+    }
+
+    /// Whether the field may have rules from `rules()`, which a fixed empty list rules out.
+    pub(crate) fn has_rules(&self) -> bool {
+        self.base()
+            .rules
+            .value()
+            .is_none_or(|rules| !rules.is_empty())
+    }
+
+    /// The field's rules from `rules()`, for its place in `context` and `state`.
+    pub(crate) async fn rules(
+        &self,
+        context: &Context,
+        state: &FormState,
+    ) -> laravel::Result<Vec<Rule>> {
+        self.base().rules.resolve_in(context, state).await
+    }
+
+    pub(crate) async fn is_submitted(
+        &self,
+        context: &Context,
+        state: &FormState,
+    ) -> laravel::Result<bool> {
+        self.base().submitted.resolve_in(context, state).await
+    }
+
+    /// A filled value in the type the frontend sends back, for the field's place in `context`
+    /// and `state`. A field with items gets the skeleton of its items, which the walk reads
+    /// their keys from.
+    pub(crate) async fn to_browser(
+        &self,
+        context: &Context,
+        state: &FormState,
+        value: Value,
+    ) -> laravel::Result<Value> {
+        if self.item_schema().is_some() {
+            return Ok(self.item_skeleton(&value));
+        }
+
+        self.browser_state(&context.with_state(state.snapshot()), value)
+            .await
+    }
+
+    pub(crate) fn item_skeleton(&self, value: &Value) -> Value {
+        let mut items = skeleton(item_keys(value).filter(|key| valid_item_key(key)));
+        if let (Some(identity), Value::Object(items), Value::Object(source)) =
+            (self.item_identity(), &mut items, value)
+        {
+            for (key, item) in items {
+                item[identity] = source[key].get(identity).cloned().unwrap_or(Value::Null);
+            }
+        }
+        items
+    }
+
+    /// The loaded or default value after the field's `fill_using()` callback, in isolation.
+    pub(crate) async fn apply_fill(
+        &self,
+        context: &Context,
+        state: &FormState,
+        value: Value,
+    ) -> laravel::Result<Value> {
+        match &self.base().fill_using {
+            Some(fill) => (fill.0)(context.with_state(state.snapshot()), value).await,
+            None => Ok(value),
+        }
+    }
+
+    /// The value after the field's `submit_using()` callback, if it has one.
+    pub(crate) async fn apply_submit(
+        &self,
+        context: &Context,
+        value: Value,
+    ) -> laravel::Result<Value> {
+        match &self.base().submit_using {
+            Some(submit) => (submit.0)(context.clone(), value).await,
+            None => Ok(value),
+        }
+    }
+
+    /// The value the field starts with, for its place in `context` and `state`: no items for
+    /// a field with items.
+    pub(crate) async fn default(
+        &self,
+        context: &Context,
+        state: &FormState,
+    ) -> laravel::Result<Value> {
+        if self.item_schema().is_some() {
+            return Ok(Value::Object(Map::new()));
+        }
+
+        self.default_state(&context.with_state(state.snapshot()))
+            .await
+    }
+
+    /// The value the browser holds for the field: a field with items holds its item keys in
+    /// order.
+    pub(crate) fn flat(&self, value: Value) -> Value {
+        if self.item_schema().is_some() {
+            return Value::Array(item_keys(&value).map(Value::String).collect());
+        }
+
+        value
+    }
+
+    /// The validation message for `value`, or `None` when it's valid. A field with items needs
+    /// them keyed, which the form does with whatever the browser sends.
+    pub(crate) async fn validate(
+        &self,
+        context: &Context,
+        value: &Value,
+        state: &FormState,
+        resolved: &ResolvedField,
+    ) -> laravel::Result<Option<String>> {
+        if self.item_schema().is_some() && !value.is_object() {
+            return Ok(Some(resolved.validation_message(
+                "list",
+                "The :attribute field must be a list.",
+            )));
+        }
+
+        self.validate_state(&context.with_state(state.snapshot()), value, resolved)
+            .await
+    }
+
+    /// The field as the frontend receives it, with the settings in `resolution`, without the
+    /// components inside it. While a setting the browser can't follow hides it, the node is
+    /// hidden, without props.
+    pub(crate) async fn render(
+        &self,
+        context: &Context,
+        state: &FormState,
+        key: Option<String>,
+        resolution: &Resolution,
+    ) -> laravel::Result<Node> {
+        let base = self.base();
+        let Resolution {
+            field: resolved,
+            inherited,
+            own,
+        } = resolution;
+        let mut node = Node {
+            kind: base.kind.clone(),
+            key,
+            hidden: true,
+            hidden_when: None,
+            props: Map::new(),
+            expressions: Map::new(),
+            schema: Vec::new(),
+            schema_columns: None,
+        };
+
+        if inherited.renders_hidden || own.hidden && own.hidden_when.is_none() {
+            return Ok(node);
+        }
+
+        let mut props = self
+            .props(&context.with_state(state.snapshot()), resolved)
+            .await?;
+
+        // Whether the user can't change the field whatever they do in the form, which the
+        // browser can't follow.
+        let locked = inherited.locked || own.disabled && own.disabled_when.is_none();
+        let live = if locked {
+            None
+        } else {
+            base.live.resolve_in(context, state).await?
+        };
+        if live
+            .and_then(|live| live.debounce)
+            .is_some_and(|debounce| !debounce.is_zero() && debounce < Duration::from_millis(1))
+        {
+            return Err(laravel::Error::msg(
+                "live debounce must be zero or at least one millisecond",
+            ));
+        }
+        let mut shared = Props::new()
+            .insert("name", &resolved.path)
+            .resolved("label", &resolved.label, &base.label, context)
+            .resolved(
+                "helperText",
+                non_empty(resolved.helper_text.clone()),
+                &base.helper_text,
+                context,
+            )
+            .resolved("required", resolved.required, &base.required, context)
+            .insert("disabled", resolved.disabled)
+            .insert(
+                "live",
+                live.map(|live| {
+                    json!({
+                        "onBlur": live.on_blur,
+                        "debounce": live.debounce.filter(|debounce| !debounce.is_zero()).map(|debounce| debounce.as_millis()),
+                    })
+                }),
+            );
+
+        if let Some(identity) = self.item_identity() {
+            shared = shared.insert("itemIdentity", identity);
+        }
+
+        // A field is disabled while any component around it is, so its expression is any of
+        // theirs.
+        if !locked {
+            let mut expressions = inherited.disabled_when.clone();
+            expressions.extend(own.disabled_when.clone());
+
+            match expressions.len() {
+                0 => {}
+                1 => {
+                    shared
+                        .expressions
+                        .insert("disabled".to_owned(), expressions.remove(0));
+                }
+                _ => {
+                    shared
+                        .expressions
+                        .insert("disabled".to_owned(), json!({ "any": expressions }));
+                }
+            }
+        }
+
+        props.extend(shared);
+        node.hidden = false;
+        node.hidden_when.clone_from(&own.hidden_when);
+        node.props = props.values;
+        node.expressions = props.expressions;
+
+        Ok(node)
+    }
+}
+
+/// Whether `key` can key an item: it can't hold a `.`, which would nest the item's state path,
+/// and the browser can't send one that would.
+pub(crate) fn valid_item_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}

@@ -123,7 +123,7 @@ class TestsActions
                 return $actions;
             }
 
-            if (empty($actions)) {
+            if ($actions === []) {
                 return $actions;
             }
 

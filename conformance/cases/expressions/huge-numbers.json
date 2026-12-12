@@ -4,7 +4,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "amounts",
                     "method": "afterStateUpdated",
@@ -28,6 +28,10 @@
                             "type": "text",
                             "key": "amounts.over",
                             "props": {
+                                "color": "gray",
+                                "size": null,
+                                "weight": null,
+                                "badge": false,
                                 "content": "over"
                             }
                         },
@@ -36,6 +40,10 @@
                             "type": "text",
                             "key": "amounts.under",
                             "props": {
+                                "color": "gray",
+                                "size": null,
+                                "weight": null,
+                                "badge": false,
                                 "content": "not under"
                             }
                         }
@@ -46,7 +54,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "amounts",
                     "method": "afterStateUpdated",
@@ -70,6 +78,10 @@
                             "type": "text",
                             "key": "amounts.over",
                             "props": {
+                                "color": "gray",
+                                "size": null,
+                                "weight": null,
+                                "badge": false,
                                 "content": "not over"
                             }
                         },
@@ -78,6 +90,10 @@
                             "type": "text",
                             "key": "amounts.under",
                             "props": {
+                                "color": "gray",
+                                "size": null,
+                                "weight": null,
+                                "badge": false,
                                 "content": "under"
                             }
                         }
@@ -88,7 +104,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "amounts",
                     "method": "afterStateUpdated",
@@ -112,6 +128,10 @@
                             "type": "text",
                             "key": "amounts.over",
                             "props": {
+                                "color": "gray",
+                                "size": null,
+                                "weight": null,
+                                "badge": false,
                                 "content": "not over"
                             }
                         },
@@ -120,6 +140,10 @@
                             "type": "text",
                             "key": "amounts.under",
                             "props": {
+                                "color": "gray",
+                                "size": null,
+                                "weight": null,
+                                "badge": false,
                                 "content": "not under"
                             }
                         }

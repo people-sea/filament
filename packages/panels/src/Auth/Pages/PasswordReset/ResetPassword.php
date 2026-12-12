@@ -107,7 +107,7 @@ class ResetPassword extends SimplePage
                 ])->save();
 
                 event(new PasswordReset($user));
-            }
+            },
         );
 
         if ($hasPanelAccess === false) {

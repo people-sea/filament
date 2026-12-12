@@ -355,7 +355,7 @@ describe('rendering and authorization', function (): void {
 
             $actionGroup = $action->getGroup();
 
-            while ($actionGroup) {
+            while ($actionGroup instanceof ActionGroup) {
                 expect($actionGroup->getRecord(withDefault: false))->toBeNull();
 
                 $actionGroup = $actionGroup->getGroup();
@@ -1509,7 +1509,7 @@ it('resolves pivot columns and `modifyQueryUsing()` virtual columns across multi
         ->assertTableColumnStateSet('virtual_label', 'preserved', $departments[1]->getKey());
 });
 
-it('resolves a `BelongsToMany` record with the related model\'s primary key when `modifyQueryUsing()` adds a subquery via `addSelect()`', function (): void {
+it("resolves a `BelongsToMany` record with the related model's primary key when `modifyQueryUsing()` adds a subquery via `addSelect()`", function (): void {
     Department::factory()->count(2)->create();
     $department = Department::factory()->create();
     $ticket = Ticket::factory()->create();
@@ -2260,7 +2260,7 @@ class CustomTitlePostResource extends PostResource
 {
     public static function getRecordTitle(?Model $record): ?string
     {
-        return $record ? "Resource: {$record->getAttribute('title')}" : null;
+        return $record instanceof Model ? "Resource: {$record->getAttribute('title')}" : null;
     }
 }
 
@@ -2283,7 +2283,7 @@ class CustomTitleDepartmentResource extends AttributeTitleDepartmentResource
 {
     public static function getRecordTitle(?Model $record): ?string
     {
-        return $record ? "Resource: {$record->getAttribute('name')}" : null;
+        return $record instanceof Model ? "Resource: {$record->getAttribute('name')}" : null;
     }
 }
 

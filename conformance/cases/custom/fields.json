@@ -1,6 +1,46 @@
 {
-    "description": "A custom field renders every field's props with its own, such as `most`, validates its value in its own way after `required()`, submits its converted value, and runs its hook with the old value. A custom field with an item schema keeps its items' fields and its `max_items()`. A custom field holding an object keeps it whole inside a repeater's item. A custom component with a key and a state path nests the components from its `schema_using()`, whose defaults fill what the browser leaves out, and one hidden by a closure isn't sent and its methods are not found.",
+    "description": "A custom field renders every field's props with its own, such as `most`, validates its value in its own way after `required()`, submits its converted value, and runs its hook with the old value. A custom field with an item schema keeps its items' fields and its `max_items()`. A custom field holding an object keeps it whole inside a repeater's item. A custom component with a key and a state path nests the components from its `schema()`, whose defaults fill what the browser leaves out, and one hidden by a closure isn't sent and its methods are not found.",
     "steps": [
+        {
+            "request": {
+                "method": "POST",
+                "path": "/admin/combinations",
+                "json": {
+                    "component": "customs",
+                    "method": "afterStateUpdated",
+                    "updated": ["checks.c.entry"],
+                    "state": {
+                        "checks": ["c"],
+                        "checks.c.entry": "done"
+                    }
+                }
+            },
+            "response": {
+                "status": 200,
+                "json": {
+                    "$etc": true,
+                    "schema": [
+                        "$any",
+                        "$any",
+                        {
+                            "$etc": true,
+                            "schema": [
+                                {
+                                    "$etc": true,
+                                    "type": "repeater-item",
+                                    "key": "customs.checks.c",
+                                    "props": { "item": "c", "done": true }
+                                }
+                            ]
+                        },
+                        "$any",
+                        "$any",
+                        "$any",
+                        "$any"
+                    ]
+                }
+            }
+        },
         {
             "request": {
                 "method": "GET",
@@ -39,7 +79,7 @@
                                             "score": null,
                                             "summary": ""
                                         },
-                                        "submitLabel": "Save"
+                                        "submitActionLabel": "Save"
                                     },
                                     "schema": [
                                         {
@@ -61,11 +101,18 @@
                                         {
                                             "key": "customs.summary",
                                             "props": {
+                                                "copyable": false,
+                                                "copyMessage": "Copied!",
+                                                "copyMessageDuration": 2000,
+                                                "datalist": [],
                                                 "disabled": false,
                                                 "helperText": null,
                                                 "label": "Summary",
                                                 "live": null,
                                                 "maxLength": null,
+                                                "minValue": null,
+                                                "maxValue": null,
+                                                "step": 1,
                                                 "name": "summary",
                                                 "placeholder": null,
                                                 "prefix": null,
@@ -91,12 +138,18 @@
                                         {
                                             "key": "customs.rows",
                                             "props": {
-                                                "addLabel": "Add to rows",
+                                                "addActionLabel": "Add to rows",
+                                                "addActionAlignment": "start",
+                                                "simple": false,
+                                                "addBetween": false,
+                                                "addBetweenActionLabel": "Insert between",
+                                                "addable": true,
                                                 "disabled": false,
                                                 "helperText": null,
                                                 "label": "Rows",
                                                 "live": null,
                                                 "name": "rows",
+                                                "reorderable": true,
                                                 "required": false
                                             },
                                             "type": "repeater"
@@ -108,11 +161,18 @@
                                                 {
                                                     "key": "customs.card.title",
                                                     "props": {
+                                                        "copyable": false,
+                                                        "copyMessage": "Copied!",
+                                                        "copyMessageDuration": 2000,
+                                                        "datalist": [],
                                                         "disabled": false,
                                                         "helperText": null,
                                                         "label": "Title",
                                                         "live": null,
                                                         "maxLength": null,
+                                                        "minValue": null,
+                                                        "maxValue": null,
+                                                        "step": 1,
                                                         "name": "card.title",
                                                         "placeholder": null,
                                                         "prefix": null,
@@ -135,6 +195,10 @@
                                         {
                                             "key": "customs.received",
                                             "props": {
+                                                "color": "gray",
+                                                "size": null,
+                                                "weight": null,
+                                                "badge": false,
                                                 "content": "Nothing received"
                                             },
                                             "type": "text"
@@ -152,7 +216,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "customs",
                     "method": "afterStateUpdated",
@@ -189,7 +253,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "customs",
                     "method": "submit",
@@ -221,7 +285,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "customs",
                     "method": "submit",
@@ -253,7 +317,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "customs",
                     "method": "submit",
@@ -287,7 +351,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "customs",
                     "method": "submit",
@@ -323,6 +387,10 @@
                                 "type": "text",
                                 "key": "customs.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "card.title: \"T\", checks.0.entry: \"x\", rows.0.bag.a.b.0: 1, rows.0.bag.a.b.1: 2, score: 4, summary: null"
                                 }
                             }
@@ -334,7 +402,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "customs",
                     "method": "submit",
@@ -369,6 +437,10 @@
                                 "type": "text",
                                 "key": "customs.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "card.title: \"Untitled\", checks.0.entry: \"x\", rows.0.bag.a.b.0: 1, rows.0.bag.a.b.1: 2, score: 3, summary: null"
                                 }
                             }
@@ -383,7 +455,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "customs.cloak",
                     "method": "ping",

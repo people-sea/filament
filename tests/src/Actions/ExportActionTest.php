@@ -87,6 +87,7 @@ it('submits a real form and completes a synchronous export using the configured 
         $reader = new Reader;
         $reader->open(Storage::disk('local')->path($export->getFileDirectory() . '/selected-posts.xlsx'));
         $rows = [];
+
         foreach ($reader->getSheetIterator() as $sheet) {
             foreach ($sheet->getRowIterator() as $row) {
                 $rows[] = $row->toArray();

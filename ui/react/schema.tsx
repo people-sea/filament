@@ -1,4 +1,4 @@
-import { Fragment, useContext } from 'react'
+import { type CSSProperties, Fragment, type ReactNode, useContext } from 'react'
 
 import type {
     FormValue,
@@ -13,29 +13,56 @@ import {
 } from './components'
 import { Form, FormContext } from './form'
 import { RepeaterField, RepeaterItem } from './repeater'
-import { renderKeys } from './schema-values'
+import { componentProps, renderKeys } from './schema-values'
 import { Section } from './section'
-import { SelectField } from './select'
+import { convertSelectValue, SelectField } from './select'
 import { Text } from './text'
-import { TextInputField } from './text-input'
+import { convertTextInputValue, TextInputField } from './text-input'
 
 registerBuiltIns({
-    section: (props: SchemaComponentProps['section'], children) => (
-        <Section {...props}>{children}</Section>
-    ),
-    text: (props: SchemaComponentProps['text']) => <Text {...props} />,
-    form: (props: SchemaComponentProps['form'], _children, schema, key) => (
-        <Form {...props} componentKey={key} schema={schema} />
-    ),
-    'text-input': (props: SchemaComponentProps['text-input']) => (
-        <TextInputField {...props} />
-    ),
-    select: (
-        props: SchemaComponentProps['select'],
-        _children,
+    slot: (_props: SchemaComponentProps['slot'], children) => children,
+    section: (
+        props: SchemaComponentProps['section'],
+        children,
         _schema,
         key,
-    ) => <SelectField {...props} componentKey={key} />,
+        _columns,
+        slots,
+    ) => (
+        <Section
+            {...props}
+            componentKey={key}
+            header={slots.header}
+            footer={slots.footer}
+        >
+            {children}
+        </Section>
+    ),
+    text: (props: SchemaComponentProps['text']) => <Text {...props} />,
+    form: (
+        props: SchemaComponentProps['form'],
+        _children,
+        schema,
+        key,
+        columns,
+    ) => (
+        <Form {...props} componentKey={key} schema={schema} columns={columns} />
+    ),
+    'text-input': Object.assign(
+        (props: SchemaComponentProps['text-input']) => (
+            <TextInputField {...props} />
+        ),
+        { convertValue: convertTextInputValue },
+    ),
+    select: Object.assign(
+        (
+            props: SchemaComponentProps['select'],
+            _children: ReactNode,
+            _schema: SchemaComponent[],
+            key: string,
+        ) => <SelectField {...props} componentKey={key} />,
+        { convertValue: convertSelectValue },
+    ),
     repeater: (
         props: SchemaComponentProps['repeater'],
         children,
@@ -55,16 +82,28 @@ registerBuiltIns({
 const noValues: Record<string, FormValue> = {}
 
 /**
- * Renders the components of a schema that a Rust or Go page sends, applying
+ * Renders the components of a schema that a Filament page sends, applying
  * their expressions to the values of the form around them that the server
  * shows.
  */
-export function Schema({ schema }: { schema: SchemaComponent[] }) {
+export function Schema({
+    schema,
+    columns = 1,
+}: {
+    schema: SchemaComponent[]
+    columns?: number
+}) {
     const values = useContext(FormContext)?.shownValues ?? noValues
     const keys = renderKeys(schema)
+    const isVisible = (node: SchemaComponent) =>
+        !node.hidden &&
+        !(node.hiddenWhen && evaluate(node.hiddenWhen, values) === true)
 
     return (
-        <div className="fi-sc">
+        <div
+            className="fi-sc"
+            style={{ '--fi-sc-columns': columns } as CSSProperties}
+        >
             {schema.map((component, index) => {
                 const render = components.get(component.type) as
                     ComponentRenderer<unknown> | undefined
@@ -86,28 +125,40 @@ export function Schema({ schema }: { schema: SchemaComponent[] }) {
                 }
 
                 const props = component.expressions
-                    ? {
-                          ...component.props,
-                          ...Object.fromEntries(
-                              Object.entries(component.expressions).map(
-                                  ([name, expression]) => [
-                                      name,
-                                      evaluate(expression, values),
-                                  ],
-                              ),
-                          ),
-                      }
+                    ? componentProps(component, values)
                     : component.props
+
+                const body: SchemaComponent[] = []
+                const slots: Record<string, ReactNode> = Object.create(null)
+                for (const child of component.schema ?? []) {
+                    if (child.type !== 'slot') {
+                        body.push(child)
+                    } else if (
+                        !child.hidden &&
+                        typeof child.props.slot === 'string'
+                    ) {
+                        if (isVisible(child) && child.schema?.some(isVisible)) {
+                            slots[child.props.slot] = (
+                                <Schema schema={[child]} />
+                            )
+                        }
+                    }
+                }
 
                 return (
                     <Fragment key={keys[index]}>
                         {render(
                             props,
-                            component.schema && (
-                                <Schema schema={component.schema} />
+                            body.some(isVisible) && (
+                                <Schema
+                                    schema={body}
+                                    columns={component.schemaColumns}
+                                />
                             ),
-                            component.schema ?? [],
+                            body,
                             component.key ?? '',
+                            component.schemaColumns ?? 1,
+                            slots,
                         )}
                     </Fragment>
                 )

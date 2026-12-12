@@ -261,7 +261,7 @@ describe('action lifecycle and configuration', function (): void {
             ]);
     });
 
-    it('can validate a bulk action\'s data', function (): void {
+    it("can validate a bulk action's data", function (): void {
         $posts = Post::factory()->count(10)->create();
 
         livewire(PostsTable::class)
@@ -849,6 +849,7 @@ describe('duplicate relationship selection', function (): void {
         $ticket = Ticket::factory()->create();
         $sales = Department::factory()->create(['name' => 'Sales']);
         $engineering = Department::factory()->create(['name' => 'Engineering']);
+
         foreach ([1, 5, 7, 9] as $quantity) {
             $ticket->departments()->attach($sales, ['quantity' => $quantity]);
         }

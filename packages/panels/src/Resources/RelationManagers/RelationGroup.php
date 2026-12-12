@@ -108,7 +108,7 @@ class RelationGroup extends Component
         $ownerRecord = $this->getOwnerRecord();
         $pageClass = $this->getPageClass();
 
-        if (! ($ownerRecord && $pageClass)) {
+        if (! ($ownerRecord instanceof Model && $pageClass)) {
             return $this->managers;
         }
 
@@ -180,7 +180,7 @@ class RelationGroup extends Component
     {
         $ownerRecord = is_a($parameterType, Model::class, allow_string: true) ? $this->getOwnerRecord() : null;
 
-        if (! $ownerRecord) {
+        if (! $ownerRecord instanceof Model) {
             return parent::resolveDefaultClosureDependencyForEvaluationByType($parameterType);
         }
 
@@ -196,7 +196,7 @@ class RelationGroup extends Component
 
         $tab = Tab::make($this->getLabel())
             ->badge($isTabBadgeLazyLoaded
-                ? fn (): ?string => $this->getBadge()
+                ? $this->getBadge(...)
                 : ($badge = $this->getBadge()))
             ->lazyLoadedBadge($isTabBadgeLazyLoaded)
             ->badgeColor($this->getBadgeColor($badge ?? null))

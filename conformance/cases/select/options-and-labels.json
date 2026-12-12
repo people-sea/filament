@@ -1,10 +1,10 @@
 {
-    "description": "A select's options from a closure follow the state: in a repeater's item, a city select reads the live country beside it, and a server search there reads the item's fields. A chosen value whose option a closure disables gets no `optionLabels` entry and is rejected, while among options that repeat a value the first enabled one labels it. `option_label_using()` runs once per unique value, a multiple select drops repeated values, and more values than labels are rejected, as PHP's `getInValidationRuleValues()` does. A value a city select's options don't hold is rejected at its path in the item.",
+    "description": "Options callbacks and remote searches read scoped state. Disabled chosen options retain their labels but fail submission. Among duplicate local options, the first enabled one supplies the label. Remote resolution runs once per bounded batch of unique chosen values. Multiple selects drop repeats while hydrating and reject repeats or excessive values on submission.",
     "steps": [
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "choices",
                     "method": "afterStateUpdated",
@@ -72,7 +72,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "choices",
                     "method": "afterStateUpdated",
@@ -109,7 +109,7 @@
                             "key": "choices.plan",
                             "props": {
                                 "$etc": true,
-                                "optionLabels": {},
+                                "optionLabels": { "pro": "Pro" },
                                 "options": [
                                     {
                                         "label": "Free",
@@ -177,7 +177,7 @@
                             "props": {
                                 "$etc": true,
                                 "optionLabels": {
-                                    "1": "Person 1, call 2",
+                                    "1": "Person 1, call 1",
                                     "2": "Person 2, call 1"
                                 }
                             }
@@ -186,7 +186,11 @@
                             "type": "text",
                             "key": "choices.labels",
                             "props": {
-                                "content": "2 labels"
+                                "color": "gray",
+                                "size": null,
+                                "weight": null,
+                                "badge": false,
+                                "content": "1 labels"
                             }
                         }
                     ]
@@ -196,7 +200,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "choices",
                     "method": "submit",
@@ -225,7 +229,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "choices",
                     "method": "submit",
@@ -254,7 +258,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "choices",
                     "method": "submit",
@@ -286,7 +290,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "choices",
                     "method": "submit",
@@ -313,7 +317,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "choices.orders.o.owner",
                     "method": "search",
@@ -347,7 +351,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/combinations/methods",
+                "path": "/admin/combinations",
                 "json": {
                     "component": "choices.orders.x.owner",
                     "method": "search",

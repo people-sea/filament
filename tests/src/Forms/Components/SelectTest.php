@@ -941,7 +941,7 @@ describe('validation', function (): void {
         $teams = Team::factory()->count(3)->create();
 
         livewire(TestComponentWithBelongsToManyRelationshipValidation::class, ['record' => $user])
-            ->fillForm(['teams' => $teams->take(2)->pluck('id')->map(fn ($id) => (string) $id)->all()])
+            ->fillForm(['teams' => $teams->take(2)->pluck('id')->map(fn ($id): string => (string) $id)->all()])
             ->call('save')
             ->assertHasNoFormErrors();
 
@@ -956,7 +956,7 @@ describe('validation', function (): void {
         $teams = Team::factory()->count(3)->create();
 
         livewire(TestComponentWithSearchableBelongsToManyRelationshipValidation::class, ['record' => $user])
-            ->fillForm(['teams' => $teams->take(2)->pluck('id')->map(fn ($id) => (string) $id)->all()])
+            ->fillForm(['teams' => $teams->take(2)->pluck('id')->map(fn ($id): string => (string) $id)->all()])
             ->call('save')
             ->assertHasNoFormErrors();
 
@@ -1780,6 +1780,7 @@ describe('relationship state', function (): void {
             });
 
         expect($existingPost->fresh()->author_id)->toBeNull();
+
         foreach ($orphanPosts as $post) {
             expect($post->fresh()->author_id)->toBe($user->id);
         }
@@ -2003,7 +2004,7 @@ describe('relationship state', function (): void {
         livewire(SelectWithHasManyThroughRelationship::class, ['record' => $team])
             ->assertSchemaStateSet(function (array $state) use ($posts): array {
                 expect(collect($state['posts'])->sort()->values()->all())
-                    ->toBe($posts->pluck('id')->map(fn ($id) => (string) $id)->sort()->values()->all());
+                    ->toBe($posts->pluck('id')->map(fn ($id): string => (string) $id)->sort()->values()->all());
 
                 return [];
             });
@@ -2031,7 +2032,7 @@ describe('`BelongsToMany` relationship', function (): void {
 
         expect($user->teams)->toHaveCount(1);
 
-        $newTeamIds = $teams->take(2)->pluck('id')->map(fn ($id) => (string) $id)->all();
+        $newTeamIds = $teams->take(2)->pluck('id')->map(fn ($id): string => (string) $id)->all();
 
         livewire(TestComponentWithBelongsToManyMultipleSelect::class, ['record' => $user])
             ->fillForm(['teams' => $newTeamIds])
@@ -2096,7 +2097,7 @@ describe('`BelongsToMany` relationship', function (): void {
         $teams = Team::factory()->count(2)->create();
 
         livewire(TestSelectWithBelongsToManyAndPivotData::class, ['record' => $user])
-            ->fillForm(['teams' => $teams->pluck('id')->map(fn ($id) => (string) $id)->all()])
+            ->fillForm(['teams' => $teams->pluck('id')->map(fn ($id): string => (string) $id)->all()])
             ->call('save');
 
         $pivotRows = DB::table('team_user')
@@ -2114,7 +2115,7 @@ describe('`BelongsToMany` relationship', function (): void {
         $user->teams()->attach($teams);
 
         livewire(TestSelectWithBelongsToManyAndPivotData::class, ['record' => $user])
-            ->fillForm(['teams' => $teams->take(1)->pluck('id')->map(fn ($id) => (string) $id)->all()])
+            ->fillForm(['teams' => $teams->take(1)->pluck('id')->map(fn ($id): string => (string) $id)->all()])
             ->call('save');
 
         $pivotRows = DB::table('team_user')
@@ -2139,9 +2140,9 @@ describe('eager loading', function (): void {
         DB::flushQueryLog();
 
         livewire(SelectWithBelongsToManyRelationship::class, ['record' => $freshUser])
-            ->assertSchemaStateSet(function (array $state) use ($teams) {
+            ->assertSchemaStateSet(function (array $state) use ($teams): array {
                 expect(collect($state['teams'])->sort()->values()->all())
-                    ->toBe($teams->pluck('id')->map(fn ($id) => (string) $id)->sort()->values()->all());
+                    ->toBe($teams->pluck('id')->map(fn ($id): string => (string) $id)->sort()->values()->all());
 
                 return [];
             });
@@ -2155,9 +2156,9 @@ describe('eager loading', function (): void {
         DB::flushQueryLog();
 
         livewire(SelectWithBelongsToManyRelationship::class, ['record' => $eagerUser])
-            ->assertSchemaStateSet(function (array $state) use ($teams) {
+            ->assertSchemaStateSet(function (array $state) use ($teams): array {
                 expect(collect($state['teams'])->sort()->values()->all())
-                    ->toBe($teams->pluck('id')->map(fn ($id) => (string) $id)->sort()->values()->all());
+                    ->toBe($teams->pluck('id')->map(fn ($id): string => (string) $id)->sort()->values()->all());
 
                 return [];
             });
@@ -2181,9 +2182,9 @@ describe('eager loading', function (): void {
         DB::flushQueryLog();
 
         livewire(SelectWithBelongsToManyRelationshipAndModifyQuery::class, ['record' => $freshUser])
-            ->assertSchemaStateSet(function (array $state) use ($teams) {
+            ->assertSchemaStateSet(function (array $state) use ($teams): array {
                 expect(collect($state['teams'])->sort()->values()->all())
-                    ->toBe($teams->pluck('id')->map(fn ($id) => (string) $id)->sort()->values()->all());
+                    ->toBe($teams->pluck('id')->map(fn ($id): string => (string) $id)->sort()->values()->all());
 
                 return [];
             });
@@ -2197,9 +2198,9 @@ describe('eager loading', function (): void {
         DB::flushQueryLog();
 
         livewire(SelectWithBelongsToManyRelationshipAndModifyQuery::class, ['record' => $eagerUser])
-            ->assertSchemaStateSet(function (array $state) use ($teams) {
+            ->assertSchemaStateSet(function (array $state) use ($teams): array {
                 expect(collect($state['teams'])->sort()->values()->all())
-                    ->toBe($teams->pluck('id')->map(fn ($id) => (string) $id)->sort()->values()->all());
+                    ->toBe($teams->pluck('id')->map(fn ($id): string => (string) $id)->sort()->values()->all());
 
                 return [];
             });
@@ -2256,9 +2257,9 @@ describe('eager loading', function (): void {
         DB::flushQueryLog();
 
         livewire(SelectWithHasManyRelationship::class, ['record' => $freshUser])
-            ->assertSchemaStateSet(function (array $state) use ($posts) {
+            ->assertSchemaStateSet(function (array $state) use ($posts): array {
                 expect(collect($state['posts'])->sort()->values()->all())
-                    ->toBe($posts->pluck('id')->map(fn ($id) => (string) $id)->sort()->values()->all());
+                    ->toBe($posts->pluck('id')->map(fn ($id): string => (string) $id)->sort()->values()->all());
 
                 return [];
             });
@@ -2272,9 +2273,9 @@ describe('eager loading', function (): void {
         DB::flushQueryLog();
 
         livewire(SelectWithHasManyRelationship::class, ['record' => $eagerUser])
-            ->assertSchemaStateSet(function (array $state) use ($posts) {
+            ->assertSchemaStateSet(function (array $state) use ($posts): array {
                 expect(collect($state['posts'])->sort()->values()->all())
-                    ->toBe($posts->pluck('id')->map(fn ($id) => (string) $id)->sort()->values()->all());
+                    ->toBe($posts->pluck('id')->map(fn ($id): string => (string) $id)->sort()->values()->all());
 
                 return [];
             });
@@ -2329,11 +2330,12 @@ describe('eager loading', function (): void {
         DB::flushQueryLog();
 
         livewire(RepeaterWithSelectBelongsToManyRelationship::class, ['record' => $company->fresh()])
-            ->assertSchemaStateSet(function (array $state) use ($users) {
+            ->assertSchemaStateSet(function (array $state) use ($users): array {
                 expect($state['teams'])->toHaveCount(2);
+
                 foreach ($state['teams'] as $teamState) {
                     expect(collect($teamState['users'])->sort()->values()->all())
-                        ->toBe($users->pluck('id')->map(fn ($id) => (string) $id)->sort()->values()->all());
+                        ->toBe($users->pluck('id')->map(fn ($id): string => (string) $id)->sort()->values()->all());
                 }
 
                 return [];
@@ -2344,11 +2346,12 @@ describe('eager loading', function (): void {
         DB::flushQueryLog();
 
         livewire(RepeaterWithSelectBelongsToManyRelationshipEagerLoaded::class, ['record' => $company->fresh()])
-            ->assertSchemaStateSet(function (array $state) use ($users) {
+            ->assertSchemaStateSet(function (array $state) use ($users): array {
                 expect($state['teams'])->toHaveCount(2);
+
                 foreach ($state['teams'] as $teamState) {
                     expect(collect($teamState['users'])->sort()->values()->all())
-                        ->toBe($users->pluck('id')->map(fn ($id) => (string) $id)->sort()->values()->all());
+                        ->toBe($users->pluck('id')->map(fn ($id): string => (string) $id)->sort()->values()->all());
                 }
 
                 return [];
@@ -2695,7 +2698,7 @@ describe('browser interactions', function (): void {
         $page = visit('/select-browser-test?fallbackLabels=1');
 
         $page->assertSeeIn($single, $fallback)
-            ->assertScript('document.querySelector(\'' . $single . '\').textContent', $fallback)
+            ->assertScript("document.querySelector('" . $single . "').textContent", $fallback)
             ->assertScript('Array.from(document.querySelectorAll(\'[data-testid="fallback-multiple"] [data-value]\')).some(badge => badge.textContent === ' . Js::from($fallback) . ')', true)
             ->assertScript('Array.from(document.querySelectorAll(\'[data-testid="fallback-multiple"] button[aria-label]\')).some(button => button.getAttribute("aria-label").endsWith(' . Js::from($fallback) . '))', true)
             ->assertSeeIn('[data-testid="fallback-multiple"] b', 'Known & trusted')
@@ -2712,7 +2715,7 @@ describe('browser interactions', function (): void {
             ->assertSeeIn($refreshed . ' b', 'Callback & trusted')
             ->click('[data-testid="fallback-refreshed"] button[aria-label="Refresh label"]')
             ->assertSeeIn($refreshed, $fallback)
-            ->assertScript('document.querySelector(\'' . $refreshed . '\').textContent', $fallback)
+            ->assertScript("document.querySelector('" . $refreshed . "').textContent", $fallback)
             ->assertScript('window.fallbackMarker ?? null', null)
             ->assertMissing('[data-testid^="fallback-"] svg[onload]')
             ->assertNoAccessibilityIssues();
@@ -2732,7 +2735,7 @@ describe('browser interactions', function (): void {
         $page->assertSeeIn($launcher . ' b', 'Stale & trusted')
             ->click($toggle)
             ->assertMissing($launcher . ' b')
-            ->assertScript('document.querySelector(\'' . $launcher . '\').textContent', 'stale')
+            ->assertScript("document.querySelector('" . $launcher . "').textContent", 'stale')
             ->click($launcher)
             ->type($search, 'trusted')
             ->assertSeeIn($field . ' [role="option"][data-value="other"]', 'Other & trusted')
@@ -2745,7 +2748,7 @@ describe('browser interactions', function (): void {
             ->type($search, 'Stale')
             ->assertSeeIn($option, 'Stale & trusted')
             ->clear($search)
-            ->assertScript('Array.from(document.querySelectorAll(\'' . $field . ' [role="option"]\')).map(option => option.dataset.value)', ['stale', 'other']);
+            ->assertScript("Array.from(document.querySelectorAll('" . $field . ' [role="option"]\')).map(option => option.dataset.value)', ['stale', 'other']);
 
         if ($isGrouped) {
             $page->assertSeeIn($field . ' [role="group"][aria-label="Stale group"] [role="option"]', 'Stale & trusted')

@@ -4,7 +4,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "guarded_fixed",
                     "method": "submit",
@@ -27,6 +27,10 @@
                                 "type": "text",
                                 "key": "guarded_fixed.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "approved: null, payout: \"safe\""
                                 }
                             }
@@ -38,7 +42,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "guarded_closure",
                     "method": "submit",
@@ -61,6 +65,10 @@
                                 "type": "text",
                                 "key": "guarded_closure.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "approved: null, payout: \"safe\""
                                 }
                             }
@@ -72,7 +80,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "guarded_section",
                     "method": "submit",
@@ -95,6 +103,10 @@
                                 "type": "text",
                                 "key": "guarded_section.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "approved: null, payout: \"safe\""
                                 }
                             }
@@ -106,7 +118,7 @@
         {
             "request": {
                 "method": "POST",
-                "path": "/admin/conformance/methods",
+                "path": "/admin/conformance",
                 "json": {
                     "component": "guarded_expression",
                     "method": "submit",
@@ -129,6 +141,10 @@
                                 "type": "text",
                                 "key": "guarded_expression.received",
                                 "props": {
+                                    "color": "gray",
+                                    "size": null,
+                                    "weight": null,
+                                    "badge": false,
                                     "content": "approved: \"yes\", payout: \"evil\""
                                 }
                             }

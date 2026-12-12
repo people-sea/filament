@@ -156,7 +156,7 @@ trait CanExportRecords
                                     ->default(
                                         $shouldEnableVisibleTableColumnsByDefault
                                             ? (in_array($column->getName(), $visibleTableColumnNames) && $column->isEnabledByDefault())
-                                            : $column->isEnabledByDefault()
+                                            : $column->isEnabledByDefault(),
                                     )
                                     ->live()
                                     ->grow(false),
@@ -194,7 +194,7 @@ trait CanExportRecords
                 Arr::except($data, ['columnMap']),
             );
 
-            if ($this->modifyQueryUsing) {
+            if ($this->modifyQueryUsing instanceof Closure) {
                 $query = $this->evaluate($this->modifyQueryUsing, [
                     'query' => $query,
                     'options' => $options,

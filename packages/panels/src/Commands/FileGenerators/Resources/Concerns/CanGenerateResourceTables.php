@@ -145,7 +145,7 @@ trait CanGenerateResourceTables
         }
 
         return implode(PHP_EOL . '        ', array_map(
-            fn (string $filter) => "{$this->simplifyFqn($filter)}::make(),",
+            fn (string $filter): string => "{$this->simplifyFqn($filter)}::make(),",
             $filters,
         ));
     }
@@ -189,7 +189,7 @@ trait CanGenerateResourceTables
         }
 
         return implode(PHP_EOL . '        ', array_map(
-            fn (string $action) => "{$this->simplifyFqn($action)}::make(),",
+            fn (string $action): string => "{$this->simplifyFqn($action)}::make(),",
             $actions,
         ));
     }
@@ -254,7 +254,7 @@ trait CanGenerateResourceTables
     public function outputTableRecordActions(): string
     {
         return implode(PHP_EOL . '        ', array_map(
-            fn (string $action) => "{$this->simplifyFqn($action)}::make(),",
+            fn (string $action): string => "{$this->simplifyFqn($action)}::make(),",
             $this->getTableRecordActions(),
         ));
     }
@@ -291,7 +291,7 @@ trait CanGenerateResourceTables
     public function outputTableBulkActions(): string
     {
         return implode(PHP_EOL . '            ', array_map(
-            fn (string $action) => "{$this->simplifyFqn($action)}::make(),",
+            fn (string $action): string => "{$this->simplifyFqn($action)}::make(),",
             $this->getTableBulkActions(),
         ));
     }

@@ -1,4 +1,4 @@
-// The data that the Rust and Go packages send to the frontend as Inertia props.
+// The data that Filament backends send to the shared frontend as Inertia props.
 
 /** The panel a page belongs to, sent as the `panel` prop. */
 export interface Panel {
@@ -14,6 +14,13 @@ export interface NavigationItem {
     url: string
     active: boolean
 }
+
+/**
+ * The number of columns from the large breakpoint, with one below it.
+ * @minimum 1
+ * @asType integer
+ */
+export type SchemaColumns = number
 
 /** The panel page being shown, sent as the `page` prop. */
 export interface Page {
@@ -32,15 +39,19 @@ export interface Page {
      */
     methodsUrl: string
     schema: SchemaComponent[]
+    /** The immediate schema's columns; omitted means one. */
+    schemaColumns?: SchemaColumns
 }
 
 /**
- * Each built-in schema component `type` that the Rust and Go packages send,
+ * Each built-in schema component `type` that Filament backends send,
  * and the `props` of the React component that renders it. Custom components
  * register their own with `registerComponents()`.
  */
 export interface SchemaComponentProps {
     section: SectionProps
+    /** A named child schema. Its key and state scope include the slot name. */
+    slot: { slot: string }
     text: TextProps
     form: FormProps
     'text-input': TextInputFieldProps
@@ -76,6 +87,7 @@ export type BuiltInSchemaComponent = {
          */
         expressions?: Record<string, Expression>
         schema?: SchemaComponent[]
+        schemaColumns?: SchemaColumns
     }
 }[keyof SchemaComponentProps]
 
@@ -92,6 +104,7 @@ export interface CustomSchemaComponent {
     props: Record<string, unknown>
     expressions?: Record<string, Expression>
     schema?: SchemaComponent[]
+    schemaColumns?: SchemaColumns
 }
 
 /**
@@ -174,22 +187,53 @@ export interface MethodResponse<Result = unknown> {
     nodes?: Record<string, SchemaComponent>
 }
 
+/** A semantic HTML heading level. */
+export type HeadingLevel = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
+
+/** Shared disclosure configuration for mounted, presentation-only collapsing. */
+export interface DisclosureProps {
+    /** Enables a disclosure control. Defaults to false. */
+    collapsible?: boolean
+    /** Initial collapsed state, used until a user choice or stored preference exists. Defaults to false. */
+    collapsed?: boolean
+    /** Explicit, stable identity for opt-in collapse persistence; null or empty disables storage. */
+    collapsePersistenceKey?: string | null
+}
+
 /** The `props` of a `section` component. */
-export interface SectionProps {
+export interface SectionProps extends DisclosureProps {
     heading: string
     description: string | null
+    /** The semantic heading element, independent of its appearance. Defaults to `h2`. */
+    headingLevel?: HeadingLevel
+    /** Places the header beside the content when the section is at least `64rem` wide. Defaults to false. */
+    aside?: boolean
 }
+
+/** A semantic color from the theme's palettes. */
+export type Color =
+    'gray' | 'primary' | 'success' | 'info' | 'warning' | 'danger'
+
+/** A schema text's font size. */
+export type TextSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
+
+/** A schema text's font weight. */
+export type TextWeight = 'normal' | 'medium' | 'semibold' | 'bold'
 
 /** The `props` of a `text` component. */
 export interface TextProps {
     content: string
+    color: Color
+    size: TextSize | null
+    weight: TextWeight | null
+    badge: boolean
 }
 
 /** The `props` of a `form` component. Its fields are in its `schema`. */
 export interface FormProps {
     /** Each field's initial value, by state path, such as `address.city`. */
     state: Record<string, FormValue>
-    submitLabel: string
+    submitActionLabel: string
 }
 
 /**
@@ -208,6 +252,8 @@ export type FormValue =
 /** The `props` that every field sends, whatever its type. */
 export interface FieldProps {
     name: string
+    /** An untrusted selector at `<name>.<item>.{itemIdentity}` for each rendered item. */
+    itemIdentity?: string
     label: string
     helperText: string | null
     required: boolean
@@ -223,16 +269,42 @@ export interface FieldProps {
 
 /** The `props` of a `text-input` component. */
 export interface TextInputFieldProps extends FieldProps {
-    type: 'email' | 'password' | 'tel' | 'text' | 'url'
+    /**
+     * What the input holds. `numeric` and `integer` hold a number, or `null`
+     * while empty, instead of text, and step by `step` within `minValue` and
+     * `maxValue`.
+     */
+    type: 'email' | 'integer' | 'numeric' | 'password' | 'tel' | 'text' | 'url'
     placeholder: string | null
     prefix: string | null
     suffix: string | null
     maxLength: number | null
     /**
+     * Values the browser suggests as the user types, through a `<datalist>`.
+     * The user can still enter any other value, and the server doesn't
+     * validate against them. Empty for none.
+     */
+    datalist: string[]
+    /**
      * Whether a `password` input has a button that reveals and hides what the
      * user types, which a disabled field disables.
      */
     revealable: boolean
+    /** Enables copying the displayed text, excluding affixes; concealed passwords cannot be copied. */
+    copyable?: boolean
+    /** Local success feedback, `Copied!` by default. */
+    copyMessage?: string
+    /** Success feedback duration in milliseconds, 2000 by default; nonpositive values use the default. */
+    copyMessageDuration?: number
+    /** The lowest number a `numeric` or `integer` input accepts, or `null` for none. */
+    minValue: number | null
+    /** The highest number a `numeric` or `integer` input accepts, or `null` for none. */
+    maxValue: number | null
+    /**
+     * How far a `numeric` or `integer` input steps, counted from `minValue`,
+     * or from 0 without one. Its value must land on a step.
+     */
+    step: number
 }
 
 /** One option of a select. */
@@ -250,23 +322,103 @@ export interface SelectFieldProps extends FieldProps {
     searchable: boolean
     /** Whether typing searches the server instead of filtering `options`. */
     searchesServer: boolean
+    /** The full local list, or the initial options shown while a server search is empty. */
     options: SelectOption[]
-    /** Labels of chosen values that aren't in `options`, such as server search results. */
+    /** Labels of chosen values, using the ID itself for unresolved remote choices. */
     optionLabels: Record<string, string>
+    /** How long typing must pause before a server search runs. */
+    searchDebounce: SelectSearchDebounce
+    /**
+     * The most matching options the list shows while the user can filter
+     * it, or `null` for every match. Chosen values keep their labels.
+     */
+    optionsLimit: SelectOptionsLimit | null
+    /** Whether filtering `options` matches letter case instead of using the default language-aware search. */
+    caseSensitiveSearch: boolean
+    /**
+     * Whether a single select has a button that returns it to nothing
+     * chosen. Clearing a required select still fails on submit.
+     */
+    clearable: boolean
+    /** Shown when the select has no options. `null` keeps the English text, as for each message and label below. */
+    noOptionsMessage: string | null
+    /** Shown when no option matches the search. */
+    noSearchResultsMessage: string | null
+    /** Shown before the user types when there are no initial options. */
+    searchPrompt: string | null
+    /** Shown while a server search loads. */
+    searchingMessage: string | null
+    /** Shown when a server search fails. */
+    searchFailedMessage: string | null
+    /**
+     * The number of a server search's results, by plural category, such as
+     * `{ locale: 'en', one: ':count result', other: ':count results' }`.
+     * The browser selects a cardinal form and formats `:count` in the message's
+     * `locale`, or the page's language when omitted, then falls back to `other`.
+     */
+    searchResultsMessage: SelectPluralMessage | null
+    /** A single select's search field placeholder. */
+    searchPlaceholder: string | null
+    /** A single select's search field accessible label, in which `:label` is the field's label. */
+    searchInputLabel: string | null
+    /** The accessible label of a multiple select's button that removes a chosen option, in which `:label` is the option's label. */
+    removeOptionActionLabel: string | null
+    /** The accessible label of a single select's clear button, in which `:label` is the field's label. */
+    clearActionLabel: string | null
 }
+
+/**
+ * Milliseconds.
+ * @minimum 0
+ * @asType integer
+ */
+export type SelectSearchDebounce = number
+
+/**
+ * @minimum 1
+ * @asType integer
+ */
+export type SelectOptionsLimit = number
+
+/** Translated cardinal forms with `:count`. `locale` names the text's language, including after a translation fallback. */
+export type SelectPluralMessage = Partial<
+    Record<'zero' | 'one' | 'two' | 'few' | 'many' | 'other', string>
+> & { locale?: string }
 
 /**
  * The `props` of a `repeater` component. Its value is its item keys in order,
  * and its `schema` holds a `repeater-item` for each, whose fields' state paths
  * follow the repeater's and the item's key, such as `members.k3f9.name`. Its
- * writing methods change the items: `add`, `delete` and `duplicate` with
- * `{ item }`, and `reorder` with `{ items }`, which holds every key once.
+ * writing methods change the items: `add` with `{}`, or `{ after }` to add an
+ * item right after another, `delete` and `duplicate` with `{ item }`, and
+ * `reorder` with `{ items }`, which holds every key once. The server checks
+ * whether each is allowed again, and changes nothing when it isn't.
  */
 export interface RepeaterFieldProps extends FieldProps {
-    addLabel: string
+    addActionLabel: string
+    /** Whether the user can add items. */
+    addable: boolean
+    /** Whether the user can reorder the items. */
+    reorderable: boolean
+    /** Whether the user can add an item between two others, with `add` and `{ after }`. */
+    addBetween: boolean
+    /** The label of the buttons that add an item between two others. */
+    addBetweenActionLabel: string
+    /** Where the add button sits under the items. */
+    addActionAlignment: 'start' | 'center' | 'end'
+    /** Whether each item holds one field, shown beside its actions where space allows, without its label. */
+    simple: boolean
 }
 
-/** The `props` of a `repeater-item` component: its key in its repeater. */
+/**
+ * The `props` of a `repeater-item` component: its key in its repeater, and
+ * whether the user can delete or duplicate it, which are allowed when left
+ * out. Record-backed items send `duplicable: false`.
+ */
 export interface RepeaterItemProps {
+    /** Custom collection fields may supply additional item props. */
+    [key: string]: unknown
     item: string
+    deletable?: boolean
+    duplicable?: boolean
 }
