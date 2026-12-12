@@ -294,7 +294,7 @@ trait HasComponents
             return null;
         };
 
-        $skipIds = array_map('spl_object_id', $skipComponentsChildSchemasWhileSearching);
+        $skipIds = array_map(spl_object_id(...), $skipComponentsChildSchemasWhileSearching);
         sort($skipIds);
         $cacheKey = $skipIds ? implode('-', $skipIds) : '';
 

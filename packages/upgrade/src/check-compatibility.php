@@ -117,7 +117,7 @@ $plugins = array_filter($allPackages, function (int | string $plugin): bool {
 });
 
 // Initialize a shared global cache for Packagist data to be reused by the bin/filament-v6 script.
-$GLOBALS['FILAMENT_UPGRADE_PACKAGIST'] = $GLOBALS['FILAMENT_UPGRADE_PACKAGIST'] ?? [
+$GLOBALS['FILAMENT_UPGRADE_PACKAGIST'] ??= [
     'versions' => [], // [plugin => ['stable' => versionsArray, 'dev' => versionsArray]]
     'compatibility' => [], // [plugin => ['version' => string, 'isPrerelease' => bool] | null]
     'plugins' => [], // list of detected third-party plugins
@@ -240,7 +240,7 @@ if ($incompatiblePlugins) {
     render('<p class="text-red font-bold mt-1">Incompatible plugins found!</p>');
     render('<p>The following plugins are incompatible with Filament v6 and need to be removed before upgrading:</p>');
     render("<p class=\"text-red\">{$pluginList}</p>");
-    render('<p>You could temporarily remove them from your composer.json file until they\'ve been upgraded, replace them with a similar plugin that is compatible with v6, wait for the plugins to be upgraded before upgrading your app, or even write PRs to help the authors upgrade them.</p>');
+    render("<p>You could temporarily remove them from your composer.json file until they've been upgraded, replace them with a similar plugin that is compatible with v6, wait for the plugins to be upgraded before upgrading your app, or even write PRs to help the authors upgrade them.</p>");
 
     $continue = confirm(
         label: 'Do you want to continue even though there are incompatible plugins?',

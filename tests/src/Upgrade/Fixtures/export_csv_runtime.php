@@ -46,7 +46,7 @@ function nullable(?ExportAction $action): void
 {
     $GLOBALS['events'] = [];
     check($action?->csvDelimiter(delimiter())->label(label()) === $action);
-    check($GLOBALS['events'] === ($action ? ['argument', 'label'] : []));
+    check($GLOBALS['events'] === ($action instanceof ExportAction ? ['argument', 'label'] : []));
 }
 
 foreach ([new ExportAction('export'), new ExportBulkAction('export')] as $action) {

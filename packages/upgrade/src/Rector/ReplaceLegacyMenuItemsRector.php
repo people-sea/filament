@@ -76,7 +76,7 @@ class ReplaceLegacyMenuItemsRector extends AbstractRector
             $special = in_array($key, $tenant ? ['profile', 'billing', 'register'] : ['account', 'profile', 'logout'], true);
             $replacement = $this->action($item->value, $key, $index, $special);
 
-            if ($replacement) {
+            if ($replacement instanceof Expr) {
                 $item->value = $replacement;
                 $changed = true;
             }

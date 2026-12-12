@@ -23,6 +23,7 @@ use PhpParser\Node\Scalar\Int_;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\NodeFinder;
+use PHPStan\Reflection\ClassReflection;
 use PHPStan\Type\ObjectType;
 use PHPStan\Type\StaticType;
 use PHPStan\Type\Type;
@@ -57,7 +58,7 @@ class RemoveExportActionCsvDelimiterRector extends AbstractRector
 
             $parent = ScopeFetcher::fetch($node)->getClassReflection()?->getParentClass();
 
-            if ((! $parent) || (! $this->isExportType(new ObjectType($parent->getName())))) {
+            if ((! $parent instanceof ClassReflection) || (! $this->isExportType(new ObjectType($parent->getName())))) {
                 return null;
             }
 
@@ -72,14 +73,14 @@ class RemoveExportActionCsvDelimiterRector extends AbstractRector
 
         $delimiter = $argument->value;
         $isInert = $delimiter instanceof String_ || $delimiter instanceof Int_ || $delimiter instanceof Float_ || $delimiter instanceof ConstFetch || $delimiter instanceof Closure || $delimiter instanceof ArrowFunction || ($delimiter instanceof Variable && is_string($delimiter->name));
-        $hasNullsafeReceiver = (new NodeFinder)->findFirst([$receiver], static fn (Node $expression): bool => $expression instanceof NullsafeMethodCall || $expression instanceof NullsafePropertyFetch) !== null;
+        $hasNullsafeReceiver = (new NodeFinder)->findFirst([$receiver], static fn (Node $expression): bool => $expression instanceof NullsafeMethodCall || $expression instanceof NullsafePropertyFetch) instanceof Node;
 
         if ($isInert && (! $node instanceof NullsafeMethodCall) && (! $hasNullsafeReceiver)) {
             return $receiver;
         }
 
         // Keep scope-sensitive expressions available for an explicit migration.
-        if ((! $isInert) && (new NodeFinder)->findFirst([$delimiter], static fn (Node $expression): bool => $expression instanceof Expr\Assign || $expression instanceof Expr\AssignRef || $expression instanceof Expr\AssignOp || $expression instanceof Expr\PreInc || $expression instanceof Expr\PostInc || $expression instanceof Expr\PreDec || $expression instanceof Expr\PostDec || $expression instanceof Expr\Yield_ || $expression instanceof Expr\YieldFrom || $expression instanceof Closure || $expression instanceof ArrowFunction) !== null) {
+        if ((! $isInert) && (new NodeFinder)->findFirst([$delimiter], static fn (Node $expression): bool => $expression instanceof Expr\Assign || $expression instanceof Expr\AssignRef || $expression instanceof Expr\AssignOp || $expression instanceof Expr\PreInc || $expression instanceof Expr\PostInc || $expression instanceof Expr\PreDec || $expression instanceof Expr\PostDec || $expression instanceof Expr\Yield_ || $expression instanceof Expr\YieldFrom || $expression instanceof Closure || $expression instanceof ArrowFunction) instanceof Node) {
             return null;
         }
 

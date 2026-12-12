@@ -44,13 +44,16 @@ class ContextualTestingMigrationTest extends TestCase
 
         try {
             $owners = [TestsForms::class, TestsFormComponentActions::class, TestsInfolistActions::class, TestsTableActions::class, TestsBulkActions::class];
+
             foreach (array_keys($historical) as $method) {
                 $this->assertFalse(Testable::hasMacro($method), $method);
+
                 foreach ($owners as $owner) {
-                    $this->assertFalse(method_exists($owner, $method), "$owner::$method");
+                    $this->assertFalse(method_exists($owner, $method), "{$owner}::{$method}");
                 }
+
                 foreach (['forms', 'infolists', 'tables'] as $package) {
-                    $this->assertDoesNotMatchRegularExpression('/function\s+' . $method . '\s*\(/', file_get_contents(dirname(__DIR__, 3) . "/packages/$package/.stubs.php"));
+                    $this->assertDoesNotMatchRegularExpression('/function\s+' . $method . '\s*\(/', file_get_contents(dirname(__DIR__, 3) . "/packages/{$package}/.stubs.php"));
                 }
             }
 
@@ -76,6 +79,7 @@ class ContextualTestingMigrationTest extends TestCase
             $migratedSyntax = file_get_contents($directory . '/app/syntax.php');
             $this->assertStringNotContainsString('Closure::bind', $migrated . $migratedSyntax);
             $this->assertStringContainsString('->assertSchemaExists(', $migrated);
+
             foreach (array_keys($historical) as $method) {
                 $this->assertDoesNotMatchRegularExpression('/(?:->|\?->)' . $method . '\s*\(/', $migrated . $migratedSyntax);
             }
@@ -123,7 +127,7 @@ class ContextualTestingMigrationTest extends TestCase
             $parameters = implode(', ', array_map($printer->prettyPrint(...), array_map(static fn ($parameter): array => [$parameter], $item->value->params)));
             $parameters = str_replace('string|\\Closure $form', 'string $form', $parameters);
             $arguments = implode(', ', array_map(static fn ($parameter): string => '$' . $parameter->var->name, $item->value->params));
-            $items[] = "        '$method' => function ($parameters) use (\$testable) { return \$testable->$method($arguments); },";
+            $items[] = "        '{$method}' => function ({$parameters}) use (\$testable) { return \$testable->{$method}({$arguments}); },";
         }
 
         $this->assertCount(count($methods), $items);
@@ -134,6 +138,7 @@ class ContextualTestingMigrationTest extends TestCase
     private function exerciseContracts(callable $adapters, string $syntaxNamespace): array
     {
         $outcomes = [];
+
         foreach ([
             'FormComponent' => [ContextualForms::class, 'textInput'],
             'Infolist' => [InfolistActions::class, 'textEntry'],
@@ -162,6 +167,7 @@ class ContextualTestingMigrationTest extends TestCase
                 'HasColor' => ['hasColor', 'color' => 'primary'],
                 'DoesNotHaveColor' => ['hasColor', 'color' => 'danger'],
             ];
+
             if ($family !== 'TableBulk') {
                 $cases += [
                     'HasUrl' => ['url', 'url' => 'https://filamentphp.com'],
@@ -170,10 +176,12 @@ class ContextualTestingMigrationTest extends TestCase
                     'ShouldNotOpenUrlInNewTab' => ['urlNotInNewTab'],
                 ];
             }
+
             foreach ($cases as $suffix => $arguments) {
                 $action = array_shift($arguments);
                 $this->assertSame($testable, $callbacks[$prefix . $suffix](...['actions' => $action, ...$context, ...$arguments]));
             }
+
             foreach (['Visible' => 'hidden', 'Enabled' => 'disabled', 'HasLabel' => 'hasLabel'] as $suffix => $action) {
                 $arguments = ['actions' => $action, ...$context, ...($suffix === 'HasLabel' ? ['label' => 'Wrong label'] : [])];
                 $outcomes[$family . $suffix] = $this->assertionFailure(static fn () => $callbacks[$prefix . $suffix](...$arguments));
@@ -186,10 +194,12 @@ class ContextualTestingMigrationTest extends TestCase
                 'TableBulk' => $action->table()->bulk(),
             };
             $this->assertSame($testable, $callbacks[$prefix . 'NotMounted'](...['actions' => 'halt', ...$context]));
+
             if ($family === 'TableBulk') {
                 $testable->selectTableRecords([Post::factory()->create()]);
             }
             $testable->mountAction($action);
+
             // `Halted` historically means mounted, even before calling the action.
             foreach (['Mounted', 'Halted'] as $suffix) {
                 $this->assertSame($testable, $callbacks[$prefix . $suffix](...['actions' => 'halt', ...$context]));
@@ -202,6 +212,7 @@ class ContextualTestingMigrationTest extends TestCase
 
         $forms = Livewire::test(ContextualForms::class);
         $callbacks = $adapters($forms);
+
         foreach ([false, true] as $mounted) {
             if ($mounted) {
                 $forms->mountAction(TestAction::make('setValue')->schemaComponent('textInput', 'form'));
@@ -224,6 +235,7 @@ class ContextualTestingMigrationTest extends TestCase
         $forms->unmountAction();
         $syntax = 'Filament\\Tests\\Upgrade\\Fixtures\\ContextualTesting\\' . $syntaxNamespace . '\\syntax';
         [$results, $receiverCalls, $argumentCalls] = $syntax($forms);
+
         foreach ($results as $index => $result) {
             $this->assertSame($index === 3 ? null : $forms, $result);
         }

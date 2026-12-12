@@ -19,16 +19,17 @@ use Rector\PHPStan\ScopeFetcher;
 use Rector\PHPStanStaticTypeMapper\Enum\TypeKind;
 use Rector\Rector\AbstractRector;
 use Rector\Skipper\Skipper\Skipper;
+use Rector\Skipper\ValueObject\SkipMatch;
 use Rector\StaticTypeMapper\StaticTypeMapper;
 use Symfony\Component\Console\Input\ArgvInput;
 
 class WidenAvatarProviderParameterTypeRector extends AbstractRector
 {
     public function __construct(
-        private StaticTypeMapper $staticTypeMapper,
-        private TraitConsumerResolver $traitConsumerResolver,
-        private AstResolver $astResolver,
-        private ChangedFilesDetector $changedFilesDetector,
+        private readonly StaticTypeMapper $staticTypeMapper,
+        private readonly TraitConsumerResolver $traitConsumerResolver,
+        private readonly AstResolver $astResolver,
+        private readonly ChangedFilesDetector $changedFilesDetector,
         protected Skipper $skipper,
     ) {}
 
@@ -77,7 +78,7 @@ class WidenAvatarProviderParameterTypeRector extends AbstractRector
     {
         $context = ScopeFetcher::fetch($node)->getClassReflection();
 
-        if (! $context) {
+        if (! $context instanceof ClassReflection) {
             return false;
         }
 
@@ -187,7 +188,7 @@ class WidenAvatarProviderParameterTypeRector extends AbstractRector
 
             $skipMatch = $this->skipper->matchSkip($this, $filePath);
 
-            if ($skipMatch) {
+            if ($skipMatch instanceof SkipMatch) {
                 $this->skipper->markSkipUsed($skipMatch);
 
                 return false;

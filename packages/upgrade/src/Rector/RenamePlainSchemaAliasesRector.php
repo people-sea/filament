@@ -22,7 +22,7 @@ use Rector\Rector\AbstractRector;
 class RenamePlainSchemaAliasesRector extends AbstractRector
 {
     /** @var array<string, array{string, list<string>}> */
-    private const METHODS = [
+    private const array METHODS = [
         'cacheform' => ['cacheSchema', ['name', 'form']],
         'cacheinfolist' => ['cacheSchema', ['name', 'schema']],
         'hascachedform' => ['hasCachedSchema', ['name']],
@@ -83,7 +83,7 @@ class RenamePlainSchemaAliasesRector extends AbstractRector
             $context = ScopeFetcher::fetch($node)->getClassReflection();
             $class = $this->isName($node->class, 'parent') ? $context?->getParentClass() : $context;
 
-            if ((! $class) || (! $this->owns($class, $alias))) {
+            if ((! $class instanceof ClassReflection) || (! $this->owns($class, $alias))) {
                 return null;
             }
         } else {

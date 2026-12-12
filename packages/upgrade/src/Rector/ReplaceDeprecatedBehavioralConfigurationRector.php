@@ -18,6 +18,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\BooleanNot;
 use PhpParser\Node\Expr\ClassConstFetch;
@@ -35,6 +36,7 @@ use PhpParser\Node\Param;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\NodeTraverser;
+use PHPStan\Reflection\ClassReflection;
 use PHPStan\Type\BooleanType;
 use PHPStan\Type\ObjectType;
 use PHPStan\Type\TypeCombinator;
@@ -42,7 +44,7 @@ use Rector\Rector\AbstractRector;
 
 class ReplaceDeprecatedBehavioralConfigurationRector extends AbstractRector
 {
-    private const NEGATIONS = [
+    private const array NEGATIONS = [
         'disablepreview' => 'previewable',
         'disableitemcreation' => 'addable',
         'disableitemdeletion' => 'deletable',
@@ -112,7 +114,7 @@ class ReplaceDeprecatedBehavioralConfigurationRector extends AbstractRector
             }
         }
 
-        if (! $owner) {
+        if (! $owner instanceof ClassReflection) {
             return null;
         }
 
@@ -154,7 +156,7 @@ class ReplaceDeprecatedBehavioralConfigurationRector extends AbstractRector
         $component = new Variable($componentName);
 
         if (($method === 'inset') || (($method === 'icon') && ($literal === 'false')) || (($method === 'centermodal') && in_array($literal, ['false', 'null'], true))) {
-            if (($method === 'inset') && (! $value instanceof ConstFetch) && (! $value instanceof Variable) && (! $value instanceof Node\Expr\Closure) && (! $value instanceof ArrowFunction)) {
+            if (($method === 'inset') && (! $value instanceof ConstFetch) && (! $value instanceof Variable) && (! $value instanceof Expr\Closure) && (! $value instanceof ArrowFunction)) {
                 return null;
             }
 
@@ -206,7 +208,7 @@ class ReplaceDeprecatedBehavioralConfigurationRector extends AbstractRector
             $alignment = new ClassConstFetch(new FullyQualified('Filament\\Support\\Enums\\Alignment'), 'Center');
 
             if ($literal !== 'true') {
-                if ((! $value instanceof Variable) && (! $value instanceof Node\Expr\Closure) && (! $value instanceof ArrowFunction)) {
+                if ((! $value instanceof Variable) && (! $value instanceof Expr\Closure) && (! $value instanceof ArrowFunction)) {
                     return null;
                 }
 
@@ -218,8 +220,8 @@ class ReplaceDeprecatedBehavioralConfigurationRector extends AbstractRector
                     'expr' => new Ternary(new MethodCall($component, 'evaluate', [new Arg($value)]), new MethodCall($component, 'modalAlignment', [new Arg($alignment)]), $component),
                 ]);
 
-                if ($value instanceof Node\Expr\Closure) {
-                    $callback = new Node\Expr\Closure([
+                if ($value instanceof Expr\Closure) {
+                    $callback = new Expr\Closure([
                         'params' => $callback->params,
                         'uses' => $value->uses,
                         'stmts' => [new Return_($callback->expr)],
@@ -243,7 +245,7 @@ class ReplaceDeprecatedBehavioralConfigurationRector extends AbstractRector
             $condition = new ConstFetch(new Name(($literal === 'true') ? 'false' : ($isAutocomplete ? 'null' : 'true')));
         } elseif ((new BooleanType)->isSuperTypeOf($this->getNativeType($value))->yes()) {
             $condition = $isAutocomplete ? new Ternary($value, new ConstFetch(new Name('false')), new ConstFetch(new Name('null'))) : new BooleanNot($value);
-        } elseif (($value instanceof ArrowFunction) || ($value instanceof Node\Expr\Closure)) {
+        } elseif (($value instanceof ArrowFunction) || ($value instanceof Expr\Closure)) {
             $condition = clone $value;
             $condition->returnType = null;
 
@@ -255,7 +257,7 @@ class ReplaceDeprecatedBehavioralConfigurationRector extends AbstractRector
                         return NodeTraverser::DONT_TRAVERSE_CURRENT_AND_CHILDREN;
                     }
 
-                    if (($statement instanceof Return_) && $statement->expr) {
+                    if (($statement instanceof Return_) && $statement->expr instanceof Expr) {
                         $statement->expr = $isAutocomplete ? new Ternary($statement->expr, new ConstFetch(new Name('false')), new ConstFetch(new Name('null'))) : new BooleanNot($statement->expr);
                     }
 

@@ -105,7 +105,7 @@ class RenameDeprecatedForwardingMethodsRector extends AbstractRector
     /**
      * @var array<class-string, array<string, string>>
      */
-    private const METHOD_RENAMES = [
+    private const array METHOD_RENAMES = [
         Action::class => [
             'emit' => 'dispatch',
             'emitSelf' => 'dispatchSelf',
@@ -399,7 +399,7 @@ class RenameDeprecatedForwardingMethodsRector extends AbstractRector
     /**
      * @var array<string, array{string, string}>
      */
-    private const ARGUMENT_RENAMES = [
+    private const array ARGUMENT_RENAMES = [
         'form' => ['form', 'schema'],
         'infolist' => ['infolist', 'schema'],
         'modalsubheading' => ['subheading', 'description'],
@@ -415,7 +415,7 @@ class RenameDeprecatedForwardingMethodsRector extends AbstractRector
     ];
 
     public function __construct(
-        private RectorParser $rectorParser,
+        private readonly RectorParser $rectorParser,
     ) {}
 
     public function getNodeTypes(): array
@@ -452,7 +452,7 @@ class RenameDeprecatedForwardingMethodsRector extends AbstractRector
                     $context = $scope->getClassReflection();
                     $function = $scope->getFunction();
 
-                    if ((! $context) || $context->isTrait() || (! $function instanceof MethodReflection)) {
+                    if ((! $context instanceof ClassReflection) || $context->isTrait() || (! $function instanceof MethodReflection)) {
                         continue;
                     }
 
@@ -462,7 +462,7 @@ class RenameDeprecatedForwardingMethodsRector extends AbstractRector
 
                     $receiver = $this->isName($node->class, 'parent') ? $context->getParentClass() : $context;
 
-                    if (! $receiver) {
+                    if (! $receiver instanceof ClassReflection) {
                         continue;
                     }
 
@@ -599,7 +599,7 @@ class RenameDeprecatedForwardingMethodsRector extends AbstractRector
 
                 if ($method && $finder->findFirst($method->stmts ?? [], fn (Node $node): bool => $node instanceof MethodCall
                     && $node->var instanceof Variable && ($node->var->name === 'this')
-                    && $this->isName($node->name, $methodName))) {
+                    && $this->isName($node->name, $methodName)) instanceof Node) {
                     return true;
                 }
             }

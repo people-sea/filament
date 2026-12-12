@@ -55,7 +55,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
     private ?string $traitImportFile = null;
 
     /** @var list<class-string> */
-    private const FRAMEWORK_HOOK_OWNERS = [
+    private const array FRAMEWORK_HOOK_OWNERS = [
         'Filament\\Pages\\Page', 'Filament\\Resources\\Resource',
         'Filament\\Widgets\\StatsOverviewWidget', 'Filament\\Resources\\Pages\\CreateRecord',
         'Filament\\Resources\\Pages\\EditRecord', 'Filament\\Pages\\SettingsPage',
@@ -64,11 +64,11 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
     ];
 
     public function __construct(
-        private AstResolver $astResolver,
-        private BetterNodeFinder $betterNodeFinder,
-        private TraitConsumerResolver $traitConsumerResolver,
-        private ReflectionProvider $reflectionProvider,
-        private RectorParser $rectorParser,
+        private readonly AstResolver $astResolver,
+        private readonly BetterNodeFinder $betterNodeFinder,
+        private readonly TraitConsumerResolver $traitConsumerResolver,
+        private readonly ReflectionProvider $reflectionProvider,
+        private readonly RectorParser $rectorParser,
     ) {}
 
     public function getNodeTypes(): array
@@ -110,11 +110,11 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
         $changed = false;
 
         if ($isWidget && ScopeFetcher::fetch($node)->getClassReflection()?->hasTraitUse('Filament\\Widgets\\Concerns\\InteractsWithPageFilters')) {
-            $changed = $this->migrateWidgetFilterReads($node) !== null;
+            $changed = $this->migrateWidgetFilterReads($node) instanceof Class_;
         }
 
         if ($isResource) {
-            return $this->migrateResourceLabels($node) ? [...array_slice($this->traitImports, $importOffset), $node] : null;
+            return $this->migrateResourceLabels($node) instanceof Class_ ? [...array_slice($this->traitImports, $importOffset), $node] : null;
         }
 
         $hooks = $isStats ? ['getCards' => ['getStats', null]] : [];
@@ -157,7 +157,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
                 continue;
             }
 
-            $hasApplicationParent = $this->getApplicationParentHookOwner($context, $oldName) !== null;
+            $hasApplicationParent = $this->getApplicationParentHookOwner($context, $oldName) instanceof ClassReflection;
             $hasTraitHook = $this->hasTraitHookInHierarchy($context, $oldName);
 
             if ($hasApplicationParent && (($translation !== null) || $hasTraitHook || $retainsLegacy)) {
@@ -216,7 +216,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
                     $method->flags = ($method->flags & ~Class_::VISIBILITY_MODIFIER_MASK) | Class_::MODIFIER_PUBLIC;
                     $method->attrGroups[] = new AttributeGroup([new Attribute(new FullyQualified('Filament\\Support\\Components\\Attributes\\Unexposed'))]);
                 }
-            } elseif ($value) {
+            } elseif ($value instanceof MethodCall) {
                 $method->stmts = [new Return_($value)];
             }
 
@@ -240,7 +240,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
     {
         $parent = $class?->getParentClass();
 
-        if ((! $parent) || (! $parent->hasNativeMethod($oldName))) {
+        if ((! $parent instanceof ClassReflection) || (! $parent->hasNativeMethod($oldName))) {
             return null;
         }
 
@@ -477,7 +477,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
         }
 
         foreach ($this->traitConsumerResolver->getSourceClasses($this->getFile()->getFilePath()) as $candidate) {
-            if ((! $candidate->isTrait()) && (new ObjectType($root->getName()))->isSuperTypeOf(new ObjectType($candidate->getName()))->yes() && $this->getTraitHook($candidate, $oldName)) {
+            if ((! $candidate->isTrait()) && (new ObjectType($root->getName()))->isSuperTypeOf(new ObjectType($candidate->getName()))->yes() && $this->getTraitHook($candidate, $oldName) instanceof ClassMethod) {
                 return true;
             }
         }
@@ -487,13 +487,13 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
 
     private function canMigrateHierarchy(Class_ $class, string $oldName, string $newName, bool $nullable, bool $static = false, string $returnType = 'array', bool $retainsLegacy = false): bool
     {
-        if ($class->getMethod($newName)) {
+        if ($class->getMethod($newName) instanceof ClassMethod) {
             return false;
         }
 
         $context = ScopeFetcher::fetch($class)->getClassReflection();
 
-        if (! $context) {
+        if (! $context instanceof ClassReflection) {
             return false;
         }
 
@@ -549,7 +549,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
             }
 
             // Never migrate only half a hierarchy when a related override needs review.
-            if ($method && ($declaration->getMethod($newName) || (! $this->canMoveMethod($method, $nullable, $static, $returnType)))) {
+            if ($method instanceof ClassMethod && ($declaration->getMethod($newName) instanceof ClassMethod || (! $this->canMoveMethod($method, $nullable, $static, $returnType)))) {
                 return false;
             }
         }
@@ -595,7 +595,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
     {
         $method = $class->getMethod($oldName);
 
-        if ((! $retainsLegacy) && $method && $this->betterNodeFinder->findFirstInFunctionLikeScoped($method, static fn (Node $candidate): bool => $candidate instanceof Return_ && (! $candidate->expr))) {
+        if ((! $retainsLegacy) && $method instanceof ClassMethod && $this->betterNodeFinder->findFirstInFunctionLikeScoped($method, static fn (Node $candidate): bool => $candidate instanceof Return_ && (! $candidate->expr)) instanceof Node) {
             return false;
         }
 
@@ -643,7 +643,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
                 $context = ScopeFetcher::fetch($class)->getClassReflection();
                 $method = $class->getMethod($oldName) ?? $this->getTraitHook($context, $oldName);
 
-                if ((! $method) || (! $method->isPublic()) || (! $this->canMigrateHierarchy($class, $oldName, $newName, nullable: true, static: true))) {
+                if ((! $method instanceof ClassMethod) || (! $method->isPublic()) || (! $this->canMigrateHierarchy($class, $oldName, $newName, nullable: true, static: true))) {
                     continue;
                 }
 
@@ -654,7 +654,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
                     $variableName .= 'Value';
                 }
 
-                $hasApplicationParent = $this->getApplicationParentHookOwner(ScopeFetcher::fetch($class)->getClassReflection(), $oldName) !== null;
+                $hasApplicationParent = $this->getApplicationParentHookOwner(ScopeFetcher::fetch($class)->getClassReflection(), $oldName) instanceof ClassReflection;
 
                 if ($hasApplicationParent) {
                     continue;
@@ -690,7 +690,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
                 $method->name = new Identifier($newName);
                 $method->returnType = new Identifier('string');
 
-                if (! $class->getMethod($newName)) {
+                if (! $class->getMethod($newName) instanceof ClassMethod) {
                     $class->stmts[] = $method;
                 }
 
@@ -699,10 +699,10 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
         }
 
         foreach (['label' => 'modelLabel', 'pluralLabel' => 'pluralModelLabel'] as $oldName => $newName) {
-            $isTraitProperty = $class->getProperty($oldName) === null;
+            $isTraitProperty = ! $class->getProperty($oldName) instanceof Property;
             $property = $class->getProperty($oldName) ?? $this->getTraitLabelProperty(ScopeFetcher::fetch($class)->getClassReflection(), $oldName);
 
-            if ((! $property) || (! $property->isStatic()) || $property->isPrivate() || (count($property->props) !== 1) || $class->getProperty($newName)) {
+            if ((! $property instanceof Property) || (! $property->isStatic()) || $property->isPrivate() || (count($property->props) !== 1) || $class->getProperty($newName) instanceof Property) {
                 continue;
             }
 
@@ -716,7 +716,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
                 }
 
                 return $candidate instanceof StaticPropertyFetch && ((! $candidate->name instanceof VarLikeIdentifier) || in_array($candidate->name->toString(), [$oldName, $newName], true));
-            })) {
+            }) instanceof Node) {
                 continue;
             }
 
@@ -779,7 +779,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
                     }
 
                     return $node instanceof StaticPropertyFetch && ((! $node->name instanceof VarLikeIdentifier) || in_array($node->name->toString(), [$oldName, $newName], true));
-                })) {
+                }) instanceof Node) {
                     return false;
                 }
             }
@@ -799,7 +799,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
 
     private function getReturnedValue(ClassMethod $method): Expr
     {
-        if ((count($method->stmts ?? []) === 1) && ($method->stmts[0] instanceof Return_) && $method->stmts[0]->expr) {
+        if ((count($method->stmts ?? []) === 1) && ($method->stmts[0] instanceof Return_) && $method->stmts[0]->expr instanceof Expr) {
             return $method->stmts[0]->expr;
         }
 
@@ -840,7 +840,7 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
             }
         }
 
-        if ($class->getProperty('filters') || $class->getProperty('pageFilters') || $class->getMethod('__get') || $class->getMethod('__set')) {
+        if ($class->getProperty('filters') instanceof Property || $class->getProperty('pageFilters') instanceof Property || $class->getMethod('__get') instanceof ClassMethod || $class->getMethod('__set') instanceof ClassMethod) {
             return null;
         }
 
@@ -854,8 +854,8 @@ class MigrateLegacyConfigurationHooksRector extends AbstractRector
                 default => [],
             };
 
-            return $candidate instanceof ClassLike || ($targets && (new NodeFinder)->findFirst($targets, static fn (Node $target): bool => $target instanceof PropertyFetch && $target->var instanceof Variable && ($target->var->name === 'this') && $target->name instanceof Identifier && ($target->name->toString() === 'filters')));
-        })) {
+            return $candidate instanceof ClassLike || ($targets && (new NodeFinder)->findFirst($targets, static fn (Node $target): bool => $target instanceof PropertyFetch && $target->var instanceof Variable && ($target->var->name === 'this') && $target->name instanceof Identifier && ($target->name->toString() === 'filters')) instanceof Node);
+        }) instanceof Node) {
             return null;
         }
 

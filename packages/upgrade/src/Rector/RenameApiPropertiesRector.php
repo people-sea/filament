@@ -12,6 +12,7 @@ use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\Property;
 use PhpParser\Node\VarLikeIdentifier;
+use PHPStan\Reflection\ClassReflection;
 use PHPStan\Type\ObjectType;
 use PHPStan\Type\TypeCombinator;
 use Rector\Contract\Rector\ConfigurableRectorInterface;
@@ -26,7 +27,7 @@ class RenameApiPropertiesRector extends AbstractRector implements ConfigurableRe
      */
     private array $renames = [];
 
-    public function __construct(private PropertyRenameGuard $propertyRenameGuard) {}
+    public function __construct(private readonly PropertyRenameGuard $propertyRenameGuard) {}
 
     public function getNodeTypes(): array
     {
@@ -41,7 +42,7 @@ class RenameApiPropertiesRector extends AbstractRector implements ConfigurableRe
         $context = ScopeFetcher::fetch($node)->getClassReflection();
 
         if ($node instanceof Property) {
-            if (! $context) {
+            if (! $context instanceof ClassReflection) {
                 return null;
             }
 
@@ -66,7 +67,7 @@ class RenameApiPropertiesRector extends AbstractRector implements ConfigurableRe
         $receiver = $node instanceof StaticPropertyFetch ? $node->class : $node->var;
         $isRelative = ($receiver instanceof Name && in_array(strtolower($receiver->toString()), ['parent', 'self', 'static'], true))
             || ($context?->isTrait() && ($receiver instanceof Variable) && ($receiver->name === 'this'));
-        $type = $isRelative && $context ? new ObjectType($context->getName()) : TypeCombinator::removeNull($this->getType($receiver));
+        $type = $isRelative && $context instanceof ClassReflection ? new ObjectType($context->getName()) : TypeCombinator::removeNull($this->getType($receiver));
 
         if (($node instanceof StaticPropertyFetch) && $type->isClassString()->yes()) {
             $type = $type->getClassStringObjectType();

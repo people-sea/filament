@@ -175,6 +175,7 @@ trait CanGeneratePaginationHtml
 
                 if ($hasMorePages) {
                     echo $this->generatePaginationItemHtml(attributes: new ComponentAttributeBag(['rel' => 'next', 'wire:click' => e($nextAction), 'wire:key' => e($livewireId . '.pagination.next')]), ariaLabel: __('filament::components/pagination.actions.next.label'), icon: $isRtl ? Heroicon::ChevronLeft : Heroicon::ChevronRight, iconAlias: $isRtl ? SupportIconAlias::PAGINATION_NEXT_BUTTON_RTL : SupportIconAlias::PAGINATION_NEXT_BUTTON, loadingTargets: $loadingTargets);
+
                     if ($extremeLinks) {
                         echo $this->generatePaginationItemHtml(attributes: new ComponentAttributeBag(['rel' => 'last', 'wire:click' => e("gotoPage({$paginator->lastPage()}, '{$pageName}')"), 'wire:key' => e($livewireId . '.pagination.last')]), ariaLabel: __('filament::components/pagination.actions.last.label'), icon: $isRtl ? Heroicon::ChevronDoubleLeft : Heroicon::ChevronDoubleRight, iconAlias: $isRtl ? SupportIconAlias::PAGINATION_LAST_BUTTON_RTL : SupportIconAlias::PAGINATION_LAST_BUTTON, loadingTargets: $loadingTargets);
                     }

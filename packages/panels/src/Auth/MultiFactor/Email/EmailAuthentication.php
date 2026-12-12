@@ -101,7 +101,7 @@ class EmailAuthentication implements HasBeforeChallengeHook, MultiFactorAuthenti
             $cache,
             "{$codeCacheKey}:lock",
             function (?Lock $lock, Repository $cache) use ($codeCacheKey, $codeExpiresAt, $codeHash): bool {
-                if (($lock !== null) && (! $lock->isOwnedByCurrentProcess())) {
+                if (($lock instanceof Lock) && (! $lock->isOwnedByCurrentProcess())) {
                     return false;
                 }
 
@@ -199,7 +199,7 @@ class EmailAuthentication implements HasBeforeChallengeHook, MultiFactorAuthenti
                 (! is_string($currentCodeHash))
                 || (! hash_equals($activeCodeHash, $currentCodeHash))
                 || $this->isCodeExpired($activeCodeExpiresAt)
-                || (($lock !== null) && (! $lock->isOwnedByCurrentProcess()))
+                || (($lock instanceof Lock) && (! $lock->isOwnedByCurrentProcess()))
             ) {
                 return false;
             }

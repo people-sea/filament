@@ -20,7 +20,7 @@ use Rector\Rector\AbstractRector;
 class RenameThinActionAndTableAliasesRector extends AbstractRector
 {
     /** @var array<string, array{class-string, string, list<string>}> */
-    private const METHODS = [
+    private const array METHODS = [
         'mountedactionhasform' => [InteractsWithActions::class, 'mountedActionHasSchema', ['mountedAction']],
         'getmountedactionform' => [InteractsWithActions::class, 'getMountedActionSchema', ['actionNestingIndex', 'mountedAction']],
         'updatedtoggledtablecolumns' => [HasColumnManager::class, 'applyTableColumnManager', []],
@@ -66,7 +66,7 @@ class RenameThinActionAndTableAliasesRector extends AbstractRector
             $context = ScopeFetcher::fetch($node)->getClassReflection();
             $class = $this->isName($node->class, 'parent') ? $context?->getParentClass() : $context;
 
-            if ((! $class) || (! $this->owns($class, $owner, $alias))) {
+            if ((! $class instanceof ClassReflection) || (! $this->owns($class, $owner, $alias))) {
                 return null;
             }
 

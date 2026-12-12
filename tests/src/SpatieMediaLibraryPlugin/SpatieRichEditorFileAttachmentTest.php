@@ -526,7 +526,7 @@ describe('update', function () use ($makeTipTapDocument, $makeParagraph, $makeIm
         expect(strtolower($record->getMedia('content')->first()->uuid))->not->toBe(strtolower($oldMedia->uuid));
     });
 
-    it('rejects content referencing another record\'s media by default', function () use ($makeTipTapDocument, $makeImage, $makeParagraph): void {
+    it("rejects content referencing another record's media by default", function () use ($makeTipTapDocument, $makeImage, $makeParagraph): void {
         $otherRecord = MediaPostWithRichContent::create(['title' => 'Other']);
 
         $otherMedia = $otherRecord

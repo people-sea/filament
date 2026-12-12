@@ -4,17 +4,19 @@ namespace Filament\Upgrade\Support;
 
 use PhpParser\Node;
 use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\NodeFinder;
 use PHPStan\Reflection\ClassReflection;
+use PHPStan\Reflection\ExtendedParameterReflection;
 use PHPStan\Type\ObjectType;
 use Rector\PhpParser\AstResolver;
 
 class ParameterRenameGuard
 {
     public function __construct(
-        private TraitConsumerResolver $traitConsumerResolver,
-        private AstResolver $astResolver,
-        private NodeFinder $nodeFinder,
+        private readonly TraitConsumerResolver $traitConsumerResolver,
+        private readonly AstResolver $astResolver,
+        private readonly NodeFinder $nodeFinder,
     ) {}
 
     /**
@@ -28,7 +30,7 @@ class ParameterRenameGuard
             }
 
             $reflection = $class->getNativeMethod($method);
-            $parameters = array_map(static fn ($parameter): string => $parameter->getName(), $reflection->getVariants()[0]->getParameters());
+            $parameters = array_map(static fn (ExtendedParameterReflection $parameter): string => $parameter->getName(), $reflection->getVariants()[0]->getParameters());
 
             if (! in_array($oldName, $parameters, true)) {
                 continue;
@@ -43,7 +45,7 @@ class ParameterRenameGuard
 
             // A reference alias must not merge the parameter with an independent
             // destination local. Keep declarations and all possible callers together.
-            if ($declaration && $this->nodeFinder->findFirst($declaration->stmts ?? [], static fn (Node $node): bool => ($node instanceof Variable) && ($node->name === $newName))) {
+            if ($declaration instanceof ClassMethod && $this->nodeFinder->findFirst($declaration->stmts ?? [], static fn (Node $node): bool => ($node instanceof Variable) && ($node->name === $newName)) instanceof Node) {
                 return false;
             }
         }

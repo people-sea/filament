@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Filament\Upgrade\Rector;
 
 use PhpParser\Node;
@@ -9,7 +11,7 @@ use Rector\Rector\AbstractRector;
 class RenameFrontendKeysRector extends AbstractRector
 {
     /** @var array<string, string> */
-    private const RENAMES = [
+    private const array RENAMES = [
         'forms:components.rich-editor.toolbar.align-center' => 'forms::components.rich-editor.toolbar.align-center',
         'forms:components.rich-editor.toolbar.align-end' => 'forms::components.rich-editor.toolbar.align-end',
         'forms:components.rich-editor.toolbar.align-justify' => 'forms::components.rich-editor.toolbar.align-justify',

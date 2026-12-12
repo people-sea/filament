@@ -185,6 +185,7 @@ it('preserves job construction and serialized chain ordering and configuration',
     Bus::fake();
     ExportActions::$formats = $formats;
     $constructed = [];
+
     foreach ([PrepareCsvExport::class, CreateXlsxFile::class, CompleteExport::class] as $jobClass) {
         app()->resolving($jobClass, function (object $job) use (&$constructed): void {
             $constructed[] = $job::class;

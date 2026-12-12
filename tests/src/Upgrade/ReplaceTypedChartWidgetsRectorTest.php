@@ -2,6 +2,7 @@
 
 namespace Filament\Tests\Upgrade;
 
+use Filament\Widgets\BarChartWidget;
 use Filament\Widgets\ChartWidget;
 use Illuminate\Filesystem\Filesystem;
 use Rector\Testing\PHPUnit\AbstractRectorTestCase;
@@ -57,7 +58,7 @@ class ReplaceTypedChartWidgetsRectorTest extends AbstractRectorTestCase
                 PHP);
             $originals = __DIR__ . '/Fixtures/TypedCharts/LegacyTypedChartWidgets.php';
 
-            if (! class_exists('Filament\\Widgets\\BarChartWidget')) {
+            if (! class_exists(BarChartWidget::class)) {
                 require $originals;
             }
 

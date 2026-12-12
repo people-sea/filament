@@ -47,7 +47,7 @@ class EditAction extends Action
         $this->fillForm(function (HasActions & HasSchemas $livewire, Model $record, ?Table $table): array {
             $translatableContentDriver = $livewire->makeFilamentTranslatableContentDriver();
 
-            if ($translatableContentDriver) {
+            if ($translatableContentDriver instanceof TranslatableContentDriver) {
                 $data = $translatableContentDriver->recordAttributesToArray($record);
             } else {
                 $data = $record->attributesToArray();

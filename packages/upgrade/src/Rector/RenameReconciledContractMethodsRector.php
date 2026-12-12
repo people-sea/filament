@@ -38,7 +38,7 @@ class RenameReconciledContractMethodsRector extends AbstractRector
     /**
      * @var array<string, array{string, array<class-string>}>
      */
-    private const METHODS = [
+    private const array METHODS = [
         'filtersschema' => ['filtersForm', [ChartWidget::class]],
         'getfiltersschema' => ['getFiltersForm', [ChartWidget::class]],
         'toggleemailauthentication' => ['saveEmailAuthentication', [HasEmailAuthentication::class]],
@@ -53,7 +53,7 @@ class RenameReconciledContractMethodsRector extends AbstractRector
     /**
      * @var array<class-string>
      */
-    private const CANONICAL_METHOD_OWNERS = [
+    private const array CANONICAL_METHOD_OWNERS = [
         HasFiltersForm::class,
         HasEmailAuthentication::class,
         InteractsWithEmailAuthentication::class,
@@ -68,8 +68,8 @@ class RenameReconciledContractMethodsRector extends AbstractRector
     ];
 
     public function __construct(
-        private TraitConsumerResolver $traitConsumerResolver,
-        private AstResolver $astResolver,
+        private readonly TraitConsumerResolver $traitConsumerResolver,
+        private readonly AstResolver $astResolver,
     ) {}
 
     public function getNodeTypes(): array
@@ -122,12 +122,12 @@ class RenameReconciledContractMethodsRector extends AbstractRector
         }
 
         $isContextualHookCall = in_array($newName, ['isLazyLoaded', 'isBadgeLazyLoaded', 'configureToPreviewHtmlMethod', 'renderTrigger'], true)
-            && $context && (! $node instanceof ClassMethod)
+            && $context instanceof ClassReflection && (! $node instanceof ClassMethod)
             && ((($node instanceof StaticCall) && ($node->class instanceof Name) && $this->isNames($node->class, ['parent', 'self', 'static']))
                 || ((! $node instanceof StaticCall) && ($node->var instanceof Variable) && ($node->var->name === 'this')));
 
         if ($node instanceof ClassMethod) {
-            if ((! $context) || (! $this->supportsClass($context, $owners, $oldName, $newName))) {
+            if ((! $context instanceof ClassReflection) || (! $this->supportsClass($context, $owners, $oldName, $newName))) {
                 return null;
             }
         } elseif ($isContextualHookCall || ($context?->isTrait() && (
@@ -169,7 +169,7 @@ class RenameReconciledContractMethodsRector extends AbstractRector
             $context = ScopeFetcher::fetch($node)->getClassReflection();
             $receiver = $this->isName($node->class, 'parent') ? $context?->getParentClass() : $context;
 
-            if ($receiver) {
+            if ($receiver instanceof ClassReflection) {
                 return new ObjectType($receiver->getName());
             }
         }
@@ -323,7 +323,7 @@ class RenameReconciledContractMethodsRector extends AbstractRector
     {
         $context = ScopeFetcher::fetch($node)->getClassReflection();
 
-        if (! $context) {
+        if (! $context instanceof ClassReflection) {
             return null;
         }
 

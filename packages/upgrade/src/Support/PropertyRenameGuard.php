@@ -8,8 +8,8 @@ use PHPStan\Type\ObjectType;
 class PropertyRenameGuard
 {
     public function __construct(
-        private TraitConsumerResolver $traitConsumerResolver,
-        private ParameterRenameGuard $parameterRenameGuard,
+        private readonly TraitConsumerResolver $traitConsumerResolver,
+        private readonly ParameterRenameGuard $parameterRenameGuard,
     ) {}
 
     /**

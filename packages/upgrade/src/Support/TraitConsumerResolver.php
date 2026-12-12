@@ -61,12 +61,12 @@ class TraitConsumerResolver
     private ?string $cachedSourceKey = null;
 
     public function __construct(
-        private RectorParser $rectorParser,
-        private ReflectionProvider $reflectionProvider,
-        private Skipper $skipper,
-        private FilesystemTweaker $filesystemTweaker,
-        private NodeScopeAndMetadataDecorator $nodeScopeAndMetadataDecorator,
-        private NodeTypeResolver $nodeTypeResolver,
+        private readonly RectorParser $rectorParser,
+        private readonly ReflectionProvider $reflectionProvider,
+        private readonly Skipper $skipper,
+        private readonly FilesystemTweaker $filesystemTweaker,
+        private readonly NodeScopeAndMetadataDecorator $nodeScopeAndMetadataDecorator,
+        private readonly NodeTypeResolver $nodeTypeResolver,
     ) {}
 
     /**
@@ -183,7 +183,7 @@ class TraitConsumerResolver
         foreach ($this->sourcePaths as $path) {
             $nodes = $this->rectorParser->parseFile($path);
 
-            if (! $finder->findFirst($nodes, $isMatchingCall)) {
+            if (! $finder->findFirst($nodes, $isMatchingCall) instanceof Node) {
                 continue;
             }
 
@@ -296,7 +296,7 @@ class TraitConsumerResolver
 
                     $dependencies = [...$declaration->implements];
 
-                    if ($declaration->extends) {
+                    if ($declaration->extends instanceof Name) {
                         $dependencies[] = $declaration->extends;
                     }
 

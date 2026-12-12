@@ -3,6 +3,8 @@
 namespace Filament\Tests\Upgrade;
 
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
+use Filament\Actions\EditAction;
 use Filament\Actions\ExportAction;
 use Filament\Actions\Exports\Models\Export;
 use Filament\Exceptions\NoDefaultPanelSetException;
@@ -522,7 +524,7 @@ class PersistentUpgradeSetTest extends TestCase
                         ($namespace . '\\' . $function)(filament(), 42);
                         $this->assertFalse($isStrict, 'Strict scalar arguments must not be coerced.');
                         $this->assertSame('42', $default->getViteTheme());
-                    } catch (TypeError $exception) {
+                    } catch (TypeError) {
                         $this->assertTrue($isStrict);
                     }
                 }
@@ -722,7 +724,7 @@ class PersistentUpgradeSetTest extends TestCase
 
         $generator = new Fixtures\ForwardingConfigurationHooks\DirectDefaults;
         $generator->generate();
-        $this->assertSame([['Filament\\Actions\\EditAction'], 'EditAction::make(),', 'DeleteBulkAction::make(),'], Fixtures\ForwardingConfigurationHooks\directOutputs($generator));
+        $this->assertSame([[EditAction::class], 'EditAction::make(),', 'DeleteBulkAction::make(),'], Fixtures\ForwardingConfigurationHooks\directOutputs($generator));
     }
 
     private function assertConfigurationMigrations(): void
@@ -825,10 +827,10 @@ class PersistentUpgradeSetTest extends TestCase
 
             $page = new Fixtures\ConfigurationHooks\Actions;
             $page->cacheInteractsWithHeaderActions();
-            $this->assertSame(['export'], array_map(static fn ($action): string => $action->getName(), $page->getCachedHeaderActions()));
+            $this->assertSame(['export'], array_map(static fn (\Filament\Actions\Action | ActionGroup $action): string => $action->getName(), $page->getCachedHeaderActions()));
             $page = new Fixtures\ConfigurationHooks\ChildActions;
             $page->cacheInteractsWithHeaderActions();
-            $this->assertSame(['export', 'print'], array_map(static fn ($action): string => $action->getName(), $page->getCachedHeaderActions()));
+            $this->assertSame(['export', 'print'], array_map(static fn (\Filament\Actions\Action | ActionGroup $action): string => $action->getName(), $page->getCachedHeaderActions()));
             $stats = new Fixtures\ConfigurationHooks\Stats;
             $this->assertSame(31, $stats->getSectionContentComponent()->getDefaultChildComponents()[0]->getValue());
             $stats = new Fixtures\ConfigurationHooks\ChildStats;

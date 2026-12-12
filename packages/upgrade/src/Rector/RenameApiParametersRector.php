@@ -43,10 +43,13 @@ use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Expression;
+use PHPStan\PhpDocParser\Ast\PhpDoc\ParamTagValueNode;
 use PHPStan\Reflection\ClassReflection;
+use PHPStan\Reflection\ExtendedParameterReflection;
 use PHPStan\Type\ObjectType;
 use PHPStan\Type\Type;
 use PHPStan\Type\TypeCombinator;
+use Rector\BetterPhpDocParser\PhpDocInfo\PhpDocInfo;
 use Rector\BetterPhpDocParser\PhpDocInfo\PhpDocInfoFactory;
 use Rector\BetterPhpDocParser\ValueObject\PhpDocAttributeKey;
 use Rector\Comments\NodeDocBlock\DocBlockUpdater;
@@ -58,7 +61,7 @@ class RenameApiParametersRector extends AbstractRector
     /**
      * @var array<class-string, array<string, array<string, string>>>
      */
-    private const RENAMES = [
+    private const array RENAMES = [
         HasActions::class => ['getAction' => ['name' => 'actions']],
         ImportChunkProcessed::class => ['__construct' => ['processedRows' => 'processedRowsCount', 'successfulRows' => 'successfulRowsCount']],
         RichEditor::class => ['plugins' => ['extensions' => 'plugins']],
@@ -117,11 +120,11 @@ class RenameApiParametersRector extends AbstractRector
     ];
 
     public function __construct(
-        private PhpDocInfoFactory $phpDocInfoFactory,
-        private DocBlockUpdater $docBlockUpdater,
-        private TraitConsumerResolver $traitConsumerResolver,
-        private PropertyRenameGuard $propertyRenameGuard,
-        private ParameterRenameGuard $parameterRenameGuard,
+        private readonly PhpDocInfoFactory $phpDocInfoFactory,
+        private readonly DocBlockUpdater $docBlockUpdater,
+        private readonly TraitConsumerResolver $traitConsumerResolver,
+        private readonly PropertyRenameGuard $propertyRenameGuard,
+        private readonly ParameterRenameGuard $parameterRenameGuard,
     ) {}
 
     public function getNodeTypes(): array
@@ -384,7 +387,7 @@ class RenameApiParametersRector extends AbstractRector
             }
 
             $reflection = $class->getNativeMethod($method);
-            $parameters = array_map(static fn ($parameter): string => $parameter->getName(), $reflection->getVariants()[0]->getParameters());
+            $parameters = array_map(static fn (ExtendedParameterReflection $parameter): string => $parameter->getName(), $reflection->getVariants()[0]->getParameters());
 
             foreach ($renames as $oldName => $newName) {
                 if (($method === '__construct') && (! $this->propertyRenameGuard->canRename($class, $owner, $oldName, $newName, $this->getFile()->getFilePath()))) {
@@ -440,7 +443,7 @@ class RenameApiParametersRector extends AbstractRector
                 $aliases[] = new Expression(new AssignRef(new Variable($oldName), new Variable($newName)));
             }
 
-            if ($tag = $phpDoc?->getParamTagValueByName($oldName)) {
+            if (($tag = $phpDoc?->getParamTagValueByName($oldName)) instanceof ParamTagValueNode) {
                 $tag->parameterName = '$' . $newName;
                 $tag->setAttribute(PhpDocAttributeKey::ORIG_NODE, null);
             }
@@ -454,7 +457,7 @@ class RenameApiParametersRector extends AbstractRector
             $method->stmts = [...$aliases, ...$method->stmts];
         }
 
-        if ($phpDoc) {
+        if ($phpDoc instanceof PhpDocInfo) {
             $this->docBlockUpdater->updateRefactoredNodeWithPhpDocInfo($method);
         }
 

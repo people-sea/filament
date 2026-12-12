@@ -64,16 +64,12 @@ class ReplaceConvenienceClassesRector extends AbstractRector
                 default => null,
             };
 
-            if ($type && $nodeFinder->findFirst([$type], fn (Node $typeNode): bool => $typeNode instanceof Name && $this->isNames($typeNode, [
+            return $type && $nodeFinder->findFirst([$type], fn (Node $typeNode): bool => $typeNode instanceof Name && $this->isNames($typeNode, [
                 'Filament\\Actions\\ButtonAction', 'Filament\\Actions\\IconButtonAction', 'Filament\\Tables\\Filters\\MultiSelectFilter',
-            ]))) {
-                return true;
-            }
-
-            return false;
+            ])) instanceof Node;
         });
 
-        if ($requiresReview) {
+        if ($requiresReview instanceof Node) {
             $factory->setAttribute('legacy_convenience_manual_migration', true);
 
             return null;

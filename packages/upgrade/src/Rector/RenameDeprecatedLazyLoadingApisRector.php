@@ -32,7 +32,7 @@ use Rector\Rector\AbstractRector;
 class RenameDeprecatedLazyLoadingApisRector extends AbstractRector
 {
     /** @var array<class-string, array<string, string>> */
-    private const METHODS = [
+    private const array METHODS = [
         'Filament\\Schemas\\Components\\Livewire' => ['lazy' => 'lazyLoaded', 'islazy' => 'isLazyLoaded'],
         'Filament\\Forms\\Components\\LivewireField' => ['lazy' => 'lazyLoaded', 'islazy' => 'isLazyLoaded'],
         'Filament\\Schemas\\Schema' => ['deferloading' => 'lazyLoaded', 'isloadingdeferred' => 'isLazyLoaded', 'lazy' => 'live', 'islazy' => 'isLiveOnBlur'],
@@ -44,7 +44,7 @@ class RenameDeprecatedLazyLoadingApisRector extends AbstractRector
     ];
 
     /** @var array<class-string, array<string, string>> */
-    private const PROPERTIES = [
+    private const array PROPERTIES = [
         'Filament\\Schemas\\Schema' => ['isLoadingDeferred' => 'isLazyLoaded'],
         'Filament\\Tables\\Table' => ['isLoadingDeferred' => 'isLazyLoaded'],
         'Filament\\Schemas\\Components\\Livewire' => ['isLazy' => 'isLazyLoaded'],
@@ -56,8 +56,8 @@ class RenameDeprecatedLazyLoadingApisRector extends AbstractRector
     ];
 
     public function __construct(
-        private AstResolver $astResolver,
-        private TraitConsumerResolver $traitConsumerResolver,
+        private readonly AstResolver $astResolver,
+        private readonly TraitConsumerResolver $traitConsumerResolver,
     ) {}
 
     public function getNodeTypes(): array
@@ -126,7 +126,7 @@ class RenameDeprecatedLazyLoadingApisRector extends AbstractRector
         if ($receiver instanceof Name && in_array(strtolower($receiver->toString()), ['parent', 'self', 'static'])) {
             $receiverClass = strtolower($receiver->toString()) === 'parent' ? $context?->getParentClass() : $context;
 
-            if (! $receiverClass) {
+            if (! $receiverClass instanceof ClassReflection) {
                 return null;
             }
 
@@ -140,7 +140,7 @@ class RenameDeprecatedLazyLoadingApisRector extends AbstractRector
         }
 
         foreach ($receiverType->getObjectClassReflections() as $classReflection) {
-            if ($isProperty && $context && in_array($newName, ['isLazyLoaded', 'isBadgeLazyLoaded'], true)
+            if ($isProperty && $context instanceof ClassReflection && in_array($newName, ['isLazyLoaded', 'isBadgeLazyLoaded'], true)
                 && (($context->getName() === $classReflection->getName()) || $context->isSubclassOf($classReflection->getName()))) {
                 $classReflection = $context;
             }
@@ -168,7 +168,7 @@ class RenameDeprecatedLazyLoadingApisRector extends AbstractRector
     {
         $classReflection = ScopeFetcher::fetch($node)->getClassReflection();
 
-        if ((! $classReflection) || $classReflection->isTrait()) {
+        if ((! $classReflection instanceof ClassReflection) || $classReflection->isTrait()) {
             return null;
         }
 

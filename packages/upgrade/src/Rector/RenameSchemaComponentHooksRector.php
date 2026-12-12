@@ -25,8 +25,8 @@ use Rector\Rector\AbstractRector;
 class RenameSchemaComponentHooksRector extends AbstractRector
 {
     public function __construct(
-        private AstResolver $astResolver,
-        private RenamedClassesDataCollector $renamedClassesDataCollector,
+        private readonly AstResolver $astResolver,
+        private readonly RenamedClassesDataCollector $renamedClassesDataCollector,
     ) {}
 
     public function getNodeTypes(): array
@@ -56,9 +56,9 @@ class RenameSchemaComponentHooksRector extends AbstractRector
     {
         if (($node instanceof StaticCall) && $node->class instanceof Name && in_array(strtolower($node->class->toString()), ['parent', 'self', 'static'], true)) {
             $context = ScopeFetcher::fetch($node)->getClassReflection();
-            $receiver = ($context && (strtolower($node->class->toString()) === 'parent')) ? $this->getParentClass($context) : $context;
+            $receiver = ($context instanceof ClassReflection && (strtolower($node->class->toString()) === 'parent')) ? $this->getParentClass($context) : $context;
 
-            if ($receiver) {
+            if ($receiver instanceof ClassReflection) {
                 return new ObjectType($receiver->getName());
             }
         }
@@ -76,13 +76,13 @@ class RenameSchemaComponentHooksRector extends AbstractRector
 
     private function getParentClass(ClassReflection $classReflection): ?ClassReflection
     {
-        if ($parent = $classReflection->getParentClass()) {
+        if (($parent = $classReflection->getParentClass()) instanceof ClassReflection) {
             return $parent;
         }
 
         $declaration = $this->astResolver->resolveClassFromClassReflection($classReflection);
 
-        if ((! $declaration instanceof Class_) || (! $declaration->extends)) {
+        if ((! $declaration instanceof Class_) || (! $declaration->extends instanceof Name)) {
             return null;
         }
 

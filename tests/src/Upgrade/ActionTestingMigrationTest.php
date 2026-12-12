@@ -35,6 +35,7 @@ class ActionTestingMigrationTest extends TestCase
         $originalMacros = $macros->getValue();
         $methods = ['setActionData', 'assertActionDataSet', 'assertHasActionErrors', 'assertHasNoActionErrors'];
         $compatibilityMethods = [];
+
         foreach ([
             'FormComponentAction' => TestsFormComponentActions::class,
             'InfolistAction' => TestsInfolistActions::class,
@@ -62,6 +63,7 @@ class ActionTestingMigrationTest extends TestCase
 
             file_put_contents($directory . '/app/macros.php', $source);
             $expectedFiles = [];
+
             foreach (glob(__DIR__ . '/Fixtures/deprecated_testing_assertions*.php.inc') as $fixture) {
                 $parts = explode("-----\n", file_get_contents($fixture), 2);
                 $path = $directory . '/app/' . basename($fixture, '.inc');
@@ -83,10 +85,12 @@ class ActionTestingMigrationTest extends TestCase
                 $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
             };
             $run();
+
             foreach ($expectedFiles as $path => $expected) {
                 $this->assertSame($expected, trim(file_get_contents($path)), basename($path));
             }
             $migrated = file_get_contents($directory . '/app/macros.php');
+
             foreach ($methods as $method) {
                 $this->assertStringNotContainsString('->' . $method . '(', $migrated);
             }
@@ -105,6 +109,7 @@ class ActionTestingMigrationTest extends TestCase
             // Compare real mounted schemas, validation, callbacks, and returns.
             $legacyCallbacks = new LegacyActionTestingCallbacks;
             Testable::mixin($legacyCallbacks);
+
             foreach ($compatibilityMethods as $method => $delegate) {
                 Testable::macro($method, $legacyCallbacks->{$delegate}());
             }
@@ -128,18 +133,22 @@ class ActionTestingMigrationTest extends TestCase
     {
         $namespace = 'Filament\\Tests\\Upgrade\\Fixtures\\' . $fixture;
         $testable = Livewire::test(ActionTestingMigrationComponent::class);
+
         if ($isMounted) {
             $testable->mountAction('edit');
         }
         $results = ($namespace . '\\exercise')($testable);
+
         foreach ($results as $index => $result) {
             $this->assertSame($index === 3 ? null : $testable, $result);
         }
+
         foreach (($namespace . '\\compatibilityAliases')($testable) as $index => $result) {
             $this->assertSame($index === 8 ? null : $testable, $result);
         }
         $testable->assertSchemaStateSet(['title' => 'Changed']);
         $testable->fillForm(['title' => null]);
+
         if ($isMounted) {
             $testable->callMountedAction();
         } else {

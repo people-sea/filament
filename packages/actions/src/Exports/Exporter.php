@@ -266,7 +266,7 @@ abstract class Exporter
      */
     public function makeXlsxRow(array $values, ?Style $style = null): Row
     {
-        if ($style === null) {
+        if (! $style instanceof Style) {
             return Row::fromValues($values);
         }
 

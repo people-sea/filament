@@ -155,6 +155,7 @@ class RenamePageConfigurationRectorTest extends AbstractRectorTestCase
             $this->assertSame('[[false,false],[false,false],[true,true],[false,false],[true,true],[false,false],[true,true]]', $legacy->getOutput());
 
             $command = [PHP_BINARY, $root . '/vendor/bin/rector', 'process', $directory . '/app', '--config', $this->provideConfigFilePath(), '--clear-cache', '--no-progress-bar'];
+
             foreach ([false, true] as $dryRun) {
                 $process = new Process([...$command, ...($dryRun ? ['--dry-run'] : [])], $root, ['TMPDIR' => $directory]);
                 $process->setTimeout(120)->mustRun();

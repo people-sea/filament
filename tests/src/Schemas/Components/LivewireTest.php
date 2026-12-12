@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 use Filament\Schemas\Components\Livewire;
 use Filament\Schemas\Schema;
 use Filament\Tests\Fixtures\Livewire\Livewire as LivewireFixture;

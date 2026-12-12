@@ -1210,7 +1210,7 @@ class Repeater extends Field implements HasEmbeddedView, HasExtraItemActions
                     ]);
                 }
 
-                $data = $translatableContentDriver ?
+                $data = $translatableContentDriver instanceof TranslatableContentDriver ?
                     $translatableContentDriver->recordAttributesToArray($record) :
                     $record->attributesToArray();
 

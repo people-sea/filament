@@ -39,10 +39,10 @@ use Rector\Rector\AbstractRector;
 
 class RenameDeprecatedTestingAssertionsRector extends AbstractRector
 {
-    private const FLUENT_TESTABLE_METHODS = ['set', 'call', 'assertDispatched', 'assertNotDispatched', 'assertDispatchedTo'];
+    private const array FLUENT_TESTABLE_METHODS = ['set', 'call', 'assertDispatched', 'assertNotDispatched', 'assertDispatchedTo'];
 
     /** @var array<string, array{string, class-string}> */
-    private const ASSERTIONS = [
+    private const array ASSERTIONS = [
         'setActionData' => ['fillForm', Testable::class],
         'assertActionDataSet' => ['assertSchemaStateSet', Testable::class],
         'assertHasActionErrors' => ['assertHasFormErrors', Testable::class],
@@ -147,7 +147,7 @@ class RenameDeprecatedTestingAssertionsRector extends AbstractRector
                 return null;
             }
 
-            if ($ownerType = $this->getTestableType($receiver->var)) {
+            if (($ownerType = $this->getTestableType($receiver->var)) instanceof Type) {
                 $method = $receiver->name->name;
 
                 foreach ($ownerType->getObjectClassReflections() as $class) {
@@ -310,7 +310,7 @@ class RenameDeprecatedTestingAssertionsRector extends AbstractRector
                 return null;
             }
 
-            if ($descriptors = $this->createTestActions($actions, $arguments, $family)) {
+            if (($descriptors = $this->createTestActions($actions, $arguments, $family)) instanceof Expr) {
                 $actions = $descriptors;
             } else {
                 // Reuse the public nested-action parser for dynamic or nested lists.

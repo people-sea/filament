@@ -37,8 +37,8 @@ class RenamePageWidthRector extends AbstractRector
     private array $legacyWidthUsage = [];
 
     public function __construct(
-        private TraitConsumerResolver $traitConsumerResolver,
-        private RectorParser $rectorParser,
+        private readonly TraitConsumerResolver $traitConsumerResolver,
+        private readonly RectorParser $rectorParser,
     ) {}
 
     public function getNodeTypes(): array
@@ -54,7 +54,7 @@ class RenamePageWidthRector extends AbstractRector
         $context = ScopeFetcher::fetch($node)->getClassReflection();
 
         if ($node instanceof Property || $node instanceof ClassMethod || $node instanceof TraitUse) {
-            if ((! $context) || (! $this->canRename($context))) {
+            if ((! $context instanceof ClassReflection) || (! $this->canRename($context))) {
                 return null;
             }
 
@@ -89,7 +89,7 @@ class RenamePageWidthRector extends AbstractRector
                         $changed = true;
                     }
 
-                    if ($adaptation instanceof Alias && $adaptation->newName && $this->isName($adaptation->newName, 'getMaxWidth')) {
+                    if ($adaptation instanceof Alias && $adaptation->newName instanceof Identifier && $this->isName($adaptation->newName, 'getMaxWidth')) {
                         $adaptation->newName = new Identifier('getMaxContentWidth');
                         $changed = true;
                     }
@@ -118,7 +118,7 @@ class RenamePageWidthRector extends AbstractRector
 
         if (($receiver instanceof Name && $this->isNames($receiver, ['parent', 'self', 'static']))
             || ($context?->isTrait() && $receiver instanceof Variable && ($receiver->name === 'this'))) {
-            $classes = $context ? [$context] : [];
+            $classes = $context instanceof ClassReflection ? [$context] : [];
         } else {
             $type = TypeCombinator::removeNull($this->getType($receiver));
 

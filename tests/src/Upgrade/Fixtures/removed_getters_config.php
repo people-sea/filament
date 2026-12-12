@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 use Filament\Upgrade\Rector\RemoveObsoleteConcealmentRector;
 use Filament\Upgrade\Rector\ReplaceImportColumnGetExampleRector;
 use Rector\Config\RectorConfig;

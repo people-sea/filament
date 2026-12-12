@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Filament\Widgets;
 
 // Original implementations from `3f0fa1263989c514dc1cee7b88353706bbbdc357`.

@@ -400,7 +400,7 @@ describe('integration', function (): void {
         expect($record->getMedia('avatars')->first()->file_name)->toEndWith('.jpg');
     });
 
-    it('does not treat the record\'s own media as file path tampering on save', function (): void {
+    it("does not treat the record's own media as file path tampering on save", function (): void {
         $record = MediaPost::factory()->create();
 
         $record->addMediaFromString('test-content')
@@ -686,7 +686,7 @@ describe('integration', function (): void {
         expect($secondDocument->fresh()->order_column)->toBe($originalDocumentsOrder[$secondDocument->uuid]);
     });
 
-    it('does not attach another record\'s media when its UUID is submitted', function (): void {
+    it("does not attach another record's media when its UUID is submitted", function (): void {
         $recordA = MediaPost::factory()->create();
         $recordB = MediaPost::factory()->create();
 
@@ -705,7 +705,7 @@ describe('integration', function (): void {
         expect($recordB->fresh()->getMedia('avatars')->pluck('uuid')->all())->toBe([$otherRecordMedia->fresh()->uuid]);
     });
 
-    it('does not expose another record\'s media through the field when its UUID is submitted', function (): void {
+    it("does not expose another record's media through the field when its UUID is submitted", function (): void {
         $recordA = MediaPost::factory()->create();
         $recordB = MediaPost::factory()->create();
 

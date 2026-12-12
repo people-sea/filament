@@ -39,7 +39,7 @@ class ViewAction extends Action
         $this->disabledSchema();
 
         $this->fillForm(function (HasActions & HasSchemas $livewire, Model $record): array {
-            if ($translatableContentDriver = $livewire->makeFilamentTranslatableContentDriver()) {
+            if (($translatableContentDriver = $livewire->makeFilamentTranslatableContentDriver()) instanceof TranslatableContentDriver) {
                 $data = $translatableContentDriver->recordAttributesToArray($record);
             } else {
                 $data = $record->attributesToArray();

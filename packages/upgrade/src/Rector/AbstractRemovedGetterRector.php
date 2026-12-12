@@ -47,7 +47,7 @@ abstract class AbstractRemovedGetterRector extends AbstractRector
             $context = ScopeFetcher::fetch($node)->getClassReflection();
             $class = $this->isName($node->class, 'parent') ? $context?->getParentClass() : $context;
 
-            if ((! $class) || $this->hasCustomGetter($class) || (! (new ObjectType($this->owner()))->isSuperTypeOf(new ObjectType($class->getName()))->yes())) {
+            if ((! $class instanceof ClassReflection) || $this->hasCustomGetter($class) || (! (new ObjectType($this->owner()))->isSuperTypeOf(new ObjectType($class->getName()))->yes())) {
                 return null;
             }
 
@@ -66,7 +66,7 @@ abstract class AbstractRemovedGetterRector extends AbstractRector
             }
         }
 
-        $hasNullsafeReceiver = (new NodeFinder)->findFirst([$node->var], static fn (Node $receiver): bool => $receiver instanceof NullsafeMethodCall || $receiver instanceof NullsafePropertyFetch) !== null;
+        $hasNullsafeReceiver = (new NodeFinder)->findFirst([$node->var], static fn (Node $receiver): bool => $receiver instanceof NullsafeMethodCall || $receiver instanceof NullsafePropertyFetch) instanceof Node;
 
         return $this->result($node->var, $node instanceof NullsafeMethodCall || $hasNullsafeReceiver);
     }

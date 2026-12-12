@@ -206,7 +206,7 @@ class ReplaceLegacyComponentFactoriesRector extends AbstractRector
                 $call->setAttribute('legacy_component_class', $legacyClass);
             }
 
-            if ((! $assignment) || (! $assignment->var instanceof Variable) || (! is_string($assignment->var->name))) {
+            if ((! $assignment instanceof Assign) || (! $assignment->var instanceof Variable) || (! is_string($assignment->var->name))) {
                 continue;
             }
 
@@ -333,8 +333,8 @@ class ReplaceLegacyComponentFactoriesRector extends AbstractRector
         if ($methodsRequiringReview && (new NodeFinder)->findFirst(
             $arguments,
             fn (Node $candidate): bool => (($candidate instanceof MethodCall) || ($candidate instanceof NullsafeMethodCall)) &&
-                ((! $candidate->name instanceof Identifier) || $this->isNames($candidate->name, $methodsRequiringReview))
-        )) {
+                ((! $candidate->name instanceof Identifier) || $this->isNames($candidate->name, $methodsRequiringReview)),
+        ) instanceof Node) {
             return false;
         }
 
@@ -349,7 +349,7 @@ class ReplaceLegacyComponentFactoriesRector extends AbstractRector
                 default => null,
             };
 
-            return $type && $nodeFinder->findFirst([$type], fn (Node $typeNode): bool => ($typeNode instanceof Name) && $this->getReplacement(strtolower((string) $this->getName($typeNode))) !== null);
+            return $type && $nodeFinder->findFirst([$type], fn (Node $typeNode): bool => ($typeNode instanceof Name) && $this->getReplacement(strtolower((string) $this->getName($typeNode))) !== null) instanceof Node;
         });
     }
 

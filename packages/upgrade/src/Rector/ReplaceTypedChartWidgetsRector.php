@@ -14,13 +14,14 @@ use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\NodeTraverser;
+use PHPStan\Reflection\ClassReflection;
 use Rector\PhpParser\AstResolver;
 use Rector\PHPStan\ScopeFetcher;
 use Rector\Rector\AbstractRector;
 
 class ReplaceTypedChartWidgetsRector extends AbstractRector
 {
-    public function __construct(private AstResolver $astResolver) {}
+    public function __construct(private readonly AstResolver $astResolver) {}
 
     public function getNodeTypes(): array
     {
@@ -55,7 +56,7 @@ class ReplaceTypedChartWidgetsRector extends AbstractRector
         $context = ScopeFetcher::fetch($node)->getClassReflection();
 
         // Shared traits must not be specialized for one consumer's parent type.
-        if (($node->getTraitUses() !== []) && ((! $context) || (! $this->canPreserveTraits($node)))) {
+        if (($node->getTraitUses() !== []) && ((! $context instanceof ClassReflection) || (! $this->canPreserveTraits($node)))) {
             return null;
         }
 

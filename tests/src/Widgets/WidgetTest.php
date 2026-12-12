@@ -117,7 +117,7 @@ it('renders custom loading content through the existing `placeholder()` hook', f
         ->and($widget->getPlaceholderData()['columnSpan'])->toBe(2);
 });
 
-it('returns `[\'lazy\' => true]` from `getDefaultProperties()` by default', function (): void {
+it("returns `['lazy' => true]` from `getDefaultProperties()` by default", function (): void {
     expect(TestWidget::getDefaultProperties())->toBe(['lazy' => true]);
 });
 

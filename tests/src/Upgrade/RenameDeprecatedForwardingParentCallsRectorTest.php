@@ -2,6 +2,7 @@
 
 namespace Filament\Tests\Upgrade;
 
+use Filament\Actions\EditAction;
 use Illuminate\Filesystem\Filesystem;
 use Rector\Testing\PHPUnit\AbstractRectorTestCase;
 use Symfony\Component\Process\Process;
@@ -114,7 +115,7 @@ class RenameDeprecatedForwardingParentCallsRectorTest extends AbstractRectorTest
 
             $migrated = new Process([PHP_BINARY, '-r', $probe, $root, $directory], $root);
             $migrated->mustRun();
-            $this->assertSame(['local', 1, ['Filament\\Actions\\EditAction'], 1, 'EditAction::make(),', 1, 'DeleteBulkAction::make(),', 1], json_decode($migrated->getOutput(), associative: true, flags: JSON_THROW_ON_ERROR));
+            $this->assertSame(['local', 1, [EditAction::class], 1, 'EditAction::make(),', 1, 'DeleteBulkAction::make(),', 1], json_decode($migrated->getOutput(), associative: true, flags: JSON_THROW_ON_ERROR));
         } finally {
             (new Filesystem)->deleteDirectory($directory);
         }

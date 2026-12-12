@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 use Filament\Upgrade\Rector\ReplaceLegacyComponentFactoriesRector;
 use Rector\Config\RectorConfig;
 
