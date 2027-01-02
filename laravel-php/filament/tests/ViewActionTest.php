@@ -19,6 +19,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Page;
 use Filament\Panel;
 use Filament\Resources\Attribute as ResourceAttribute;
+use Filament\Resources\AttributeGroup;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Pages\Page as ResourcePage;
@@ -501,6 +502,59 @@ it('detects a boolean cast for an icon entry in the modal', function (): void {
         ->assertJsonPath('result.schema.0.type', 'icon-entry')
         ->assertJsonPath('result.schema.0.props.boolean', true)
         ->assertJsonPath('result.schema.0.props.state', false);
+});
+
+it('infers a readable related cast independently of the modal’s other entries and missing records', function (bool $readable, ?int $parentId): void {
+    DB::statement('alter table projects add column parent_id integer');
+    DB::table('projects')->update(['parent_id' => $parentId]);
+    DB::table('projects')->insert(['id' => 2, 'name' => 'Orion', 'archived' => 1]);
+    $icon = IconEntry::make('parent.archived')->state(static fn (Project $subject): bool => $subject->name === 'Atlas');
+    $calculated = (clone $icon)->requires(static fn (): array => ['name', 'parent.archived']);
+    $this->projects->recordTitleAttribute(null)->relationships(['parent'])->attributes([
+        ResourceAttribute::make('name'),
+        AttributeGroup::make('details')->attributes([
+            ResourceAttribute::make('parent.archived')->readable(static fn (): bool => DB::table('projects')->where('id', $readable ? 1 : 3)->exists()),
+        ])->readable(static fn (): bool => DB::table('projects')->where('name', 'Atlas')->exists()),
+    ])->infolist(Schema::make()->components([
+        $calculated,
+        IconEntry::make('parent.archived')->default(false),
+        clone $calculated,
+        $icon,
+        (clone $icon)->requires([])->requires(null),
+        (clone $icon)->requires(['name']),
+    ]));
+    $view = $this->projects->getAction('view')->subject(Project::findOrFail(1));
+    Panel::make('app')->guestAccess()->resources([$this->projects])->pages([Page::make('details')->content([$view])])->register();
+
+    DB::enableQueryLog();
+    $this->postJson('/app/details', $this->open)->assertOk()
+        ->assertJsonPath('result.schema.0.props.state', true)
+        ->assertJsonPath('result.schema.0.props.boolean', $readable)
+        ->assertJsonPath('result.schema.1.props.state', $readable && $parentId !== null)
+        ->assertJsonPath('result.schema.1.props.boolean', $readable)
+        ->assertJsonPath('result.schema.2.props.boolean', $readable)
+        ->assertJsonPath('result.schema.3.props.boolean', $readable)
+        ->assertJsonPath('result.schema.4.props.boolean', $readable)
+        ->assertJsonPath('result.schema.5.props.boolean', false);
+    // One record, one check each for the group and attribute, and at most one parent.
+    expect(DB::getQueryLog())->toHaveCount($readable && $parentId !== null ? 4 : 3);
+})->with([true, false])->with([2, null]);
+
+it('does not load a relationship to infer casts for calculated icon entries', function (): void {
+    DB::statement('alter table projects add column parent_id integer');
+    DB::table('projects')->update(['parent_id' => 2]);
+    $this->projects->relationships(['parent'])->infolist(Schema::make()->components([
+        IconEntry::make('parent.archived')->state(false),
+        IconEntry::make('parent.archived')->state(static fn (Project $subject): bool => $subject->name === 'Atlas'),
+    ]));
+    $view = $this->projects->getAction('view')->subject(Project::findOrFail(1));
+    Panel::make('app')->guestAccess()->resources([$this->projects])->pages([Page::make('details')->content([$view])])->register();
+
+    DB::enableQueryLog();
+    $this->postJson('/app/details', $this->open)->assertOk()
+        ->assertJsonPath('result.schema.0.props.boolean', true)
+        ->assertJsonPath('result.schema.1.props.boolean', true);
+    expect(DB::getQueryLog())->toHaveCount(1);
 });
 
 it('keeps the record available to callbacks and filters related values after mutation', function (): void {

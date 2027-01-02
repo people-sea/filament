@@ -1,13 +1,17 @@
 package filament_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/filamentphp/filament-laravel-go"
+	"github.com/filamentphp/filament-laravel-go/actions"
 	"github.com/filamentphp/filament-laravel-go/forms"
 	"github.com/filamentphp/filament-laravel-go/infolists"
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 )
 
@@ -46,6 +50,105 @@ func TestIconEntriesInferBooleansFromDeclaredColumnsNotValues(t *testing.T) {
 		AssertProp("page.schema.0.schema.1.schema.1.props.boolean", true).
 		AssertProp("page.schema.1.props.state", false).
 		AssertProp("page.schema.1.props.boolean", false)
+}
+
+func TestIconEntriesUseTheRelatedFieldTypeEvenWithoutAnInstance(t *testing.T) {
+	type author struct {
+		Admin  *bool `db:"is_admin"`
+		Active string
+	}
+	type post struct {
+		Author *author `model:"belongs_to"`
+		Active bool
+	}
+	client := newClient(t, filament.NewPanel("admin").GuestAccess().Pages(filament.NewPage("edit").Content(filament.NewSchema(
+		infolists.NewIconEntry("author.is_admin").State(false),
+		infolists.NewIconEntryFromAttribute(inferredAttribute("author.is_admin")).Boolean(false),
+		infolists.NewIconEntry("author.active").State(true),
+		infolists.NewIconEntry("author.active").State(true).Boolean(true),
+	).Subject(filament.NewSubject[post]()))))
+	client.Get(editPage).AssertOK().
+		AssertProp("page.schema.0.props.boolean", true).
+		AssertProp("page.schema.1.props.boolean", false).
+		AssertProp("page.schema.2.props.boolean", false).
+		AssertProp("page.schema.3.props.boolean", true)
+}
+
+func TestIconEntriesInferOnlyReadableRelatedBooleansInAView(t *testing.T) {
+	posts := filament.NewResource[choicePost]().Slug("posts").Actions(actions.NewViewAction()).RecordTitleAttribute("title").
+		Relationships(filament.NewRelationship[choiceUser]("author")).
+		Attributes([]filament.ResourceAttribute{filament.NewAttribute("author.allowed")}).
+		Infolist(filament.NewSchema(
+			infolists.NewIconEntry("author.allowed").State(false),
+			infolists.NewIconEntry("author.allowed").Requires("title").State(true),
+		))
+	view, err := actions.Lookup(posts, "view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	posts.Pages(map[string]*filament.Page{"details": filament.NewResourcePage("/{record}").HeaderActions(view)})
+	var queries []string
+	client := newAppWithQueryListener(t, false, func(_ context.Context, query db.ExecutedQuery) {
+		if strings.Contains(query.SQL, "choice_users") {
+			queries = append(queries, query.SQL)
+		}
+	}, filament.NewPanel("app").GuestAccess().Resources(posts)).ActingAs(&projectUser{ID: 7})
+	if err := model.Create(client.Context(), &choicePost{ID: 1, Title: "Draft", AuthorID: new(int64(2))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Create(client.Context(), &choiceUser{ID: 2, Allowed: true}); err != nil {
+		t.Fatal(err)
+	}
+	queries = nil
+	open := call("headerActions.view", "prepareSurface", map[string]any{"surface": "modal"}, nil)
+	client.PostJSON("/app/posts/1", open).AssertOK().
+		AssertJSONPath("result.schema.0.props.boolean", true).
+		AssertJSONPath("result.schema.1.props.boolean", false)
+	posts.Attributes([]filament.ResourceAttribute{filament.NewAttribute("author.allowed").Readable(false)})
+	client.PostJSON("/app/posts/1", open).AssertOK().AssertJSONPath("result.schema.0.props.boolean", false)
+	if len(queries) != 0 {
+		t.Fatalf("got %v, want no author lookup for fixed states", queries)
+	}
+
+	posts.Attributes([]filament.ResourceAttribute{filament.NewAttribute("author.allowed").Readable(func(ctx context.Context) (bool, error) {
+		return db.Table("choice_users").WhereEq("allowed", true).Exists(ctx)
+	})}).Infolist(filament.NewSchema(
+		infolists.NewIconEntry("author.allowed").State(func(*filament.Context) (any, error) { return true, nil }),
+		infolists.NewIconEntry("author.allowed").Default(false),
+	))
+	client.PostJSON("/app/posts/1", open).AssertOK().
+		AssertJSONPath("result.schema.0.props.boolean", true).
+		AssertJSONPath("result.schema.1.props.state", true).
+		AssertJSONPath("result.schema.1.props.boolean", true)
+	if len(queries) != 2 {
+		t.Fatalf("got %v, want one readability check and one author lookup", queries)
+	}
+	posts.WithoutAttributes()
+	if err := model.Create(client.Context(), &choicePost{ID: 2, Title: "No author"}); err != nil {
+		t.Fatal(err)
+	}
+	client.PostJSON("/app/posts/2", open).AssertOK().
+		AssertJSONPath("result.schema.0.props.boolean", true).
+		AssertJSONPath("result.schema.1.props.state", false).
+		AssertJSONPath("result.schema.1.props.boolean", true)
+
+	posts.Attributes([]filament.ResourceAttribute{filament.NewAttribute("author.allowed")})
+	view.FillForm(map[string]any{})
+	client.PostJSON("/app/posts/2", open).AssertOK().AssertJSONPath("result.schema.1.props.boolean", false)
+}
+
+func TestIconEntriesKeepTheRelatedColumnTypeWhenAResourceHasNoAuthor(t *testing.T) {
+	posts := filament.NewResource[choicePost]().Relationships(filament.NewRelationship[choiceUser]("author")).
+		Attributes([]filament.ResourceAttribute{filament.NewAttribute("author.allowed")})
+	client := newClient(t, filament.NewPanel("admin").GuestAccess().Resources(posts).Pages(filament.NewPage("edit").Content(filament.NewSchema(
+		infolists.NewIconEntry("author.allowed").Default(false),
+	).Subject(posts.GetRecordSubject(1)))))
+	if err := model.Create(client.Context(), &choicePost{ID: 1, Title: "Draft"}); err != nil {
+		t.Fatal(err)
+	}
+	client.Get(editPage).AssertOK().AssertProp("page.schema.0.props.state", false).AssertProp("page.schema.0.props.boolean", true)
+	posts.WithoutRelationships()
+	client.Get(editPage).AssertOK().AssertProp("page.schema.0.props.boolean", false)
 }
 
 func TestIconEntriesKeepTheTypeOfAProjectedResourceColumnWithoutExposingTheModel(t *testing.T) {

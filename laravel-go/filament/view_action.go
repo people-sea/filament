@@ -74,14 +74,19 @@ func (r *modelRecords[T]) viewSubject(record *T) *Subject {
 	subject := NewSubject[T]().ResolveUsing(func(*Context) (*T, error) { return record, nil })
 	display := newDisplaySubject()
 	display.load = func(ctx *Context, paths []string) (map[string]any, error) {
-		return r.viewData(ctx, record, paths)
+		return r.viewData(ctx, display, record, paths)
+	}
+	if r.host != nil {
+		display.relatedType = func(ctx *Context, path string) (reflect.Type, error) {
+			return r.host.relatedAttributeType(ctx, display, record, path, r.host.attributes == nil)
+		}
 	}
 	display.relationship = func(ctx *Context, name string) (*viewRelationship, error) {
 		if ctx.subjectInstance() != record || r.host == nil {
 			return nil, nil
 		}
 
-		return r.host.viewRelationship(ctx, record, name)
+		return r.host.viewRelationship(ctx, display, record, name)
 	}
 	subject.view = display
 
@@ -102,6 +107,12 @@ func (r *modelRecords[T]) mutateViewData(ctx *Context, display *displaySubject, 
 		if _, readable := values[name]; readable || inferred && computedViewKey[T](name) {
 			display.values[name] = value
 		}
+	}
+	display.allowsPath = func(path string) bool {
+		_, original := values[path]
+		_, kept := changed[path]
+
+		return original && kept || !original && !replace
 	}
 	// Inferred record data has no relationship columns. Load only the
 	// related paths requested by the schema, never the original root values.
@@ -260,7 +271,7 @@ type viewRelationship struct {
 
 // A callback may inspect the related model only when at least one of
 // its columns is readable through the root resource.
-func (r *Resource[T]) viewRelationship(ctx *Context, record *T, name string) (*viewRelationship, error) {
+func (r *Resource[T]) viewRelationship(ctx *Context, display *displaySubject, record *T, name string) (*viewRelationship, error) {
 	reads, err := r.relatedReads(ctx)
 	if err != nil || reads[name] == nil {
 		return nil, err
@@ -274,7 +285,7 @@ func (r *Resource[T]) viewRelationship(ctx *Context, record *T, name string) (*v
 			}
 		}
 	} else {
-		attributes, err := r.viewAttributes(ctx, record, nil)
+		attributes, err := r.viewAttributes(ctx, display, record, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -293,8 +304,8 @@ func (r *Resource[T]) viewRelationship(ctx *Context, record *T, name string) (*v
 	return &viewRelationship{read, columns}, nil
 }
 
-func (r *Resource[T]) viewAttributes(ctx *Context, record *T, paths []string) ([]*Attribute, error) {
-	attributes, err := r.readableAttributes(ctx, paths)
+func (r *Resource[T]) viewAttributes(ctx *Context, display *displaySubject, record *T, paths []string) ([]*Attribute, error) {
+	attributes, err := r.displayAttributes(ctx, display, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -317,9 +328,9 @@ func (r *Resource[T]) viewAttributes(ctx *Context, record *T, paths []string) ([
 	return allowed, nil
 }
 
-func (r *modelRecords[T]) viewData(ctx *Context, record *T, paths []string) (map[string]any, error) {
+func (r *modelRecords[T]) viewData(ctx *Context, display *displaySubject, record *T, paths []string) (map[string]any, error) {
 	if r.host != nil && r.host.attributes != nil {
-		attributes, err := r.host.viewAttributes(ctx, record, paths)
+		attributes, err := r.host.viewAttributes(ctx, display, record, paths)
 		if err != nil {
 			return nil, err
 		}

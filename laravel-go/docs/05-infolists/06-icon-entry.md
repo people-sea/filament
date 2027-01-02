@@ -82,7 +82,9 @@ infolists.NewIconEntry("is_paid").
 	Boolean(true)
 ```
 
-Filament detects `bool` and `*bool` fields on the current struct. Use `Boolean(false)` to turn this off. For a map subject, call `Boolean(true)` explicitly. To read a struct's value, use a [`State()` callback](overview#reading-a-subject-and-related-data).
+Filament detects `bool` and `*bool` fields on the current struct and related models. For example, `infolists.NewIconEntry("author.is_admin")` uses the type of the author's `is_admin` column.
+
+Use `Boolean(false)` to turn off automatic detection. For a map subject, call `Boolean(true)` explicitly. To read a struct's value, use a [`State()` callback](overview#reading-a-subject-and-related-data).
 
 An empty value uses the [default or placeholder](overview#setting-defaults-and-placeholders). `false`, `0` and `"0"` display the false icon.
 

@@ -66,7 +66,9 @@ IconEntry::make('is_paid')
     ->boolean();
 ```
 
-Filament detects a boolean cast on the current Eloquent model and a boolean property on a record when using `fromAttribute()`. Use `boolean(false)` to turn this off. For an array subject, call `boolean()` explicitly.
+Filament detects boolean casts on the current Eloquent model and related models. For example, `IconEntry::make('author.is_admin')` uses the `is_admin` cast on the author.
+
+With `fromAttribute()`, Filament also detects boolean properties on a record. Use `boolean(false)` to turn off automatic detection. For an array subject, call `boolean()` explicitly.
 
 An empty value uses the [default or placeholder](overview#setting-defaults-and-placeholders). `false`, `0` and `'0'` display the false icon.
 

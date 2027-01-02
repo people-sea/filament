@@ -108,6 +108,9 @@ func (e *IconEntry) WithoutFalseColor() *IconEntry { return e.FalseColor(filamen
 // Node returns the entry's type.
 func (e *IconEntry) Node() filament.Node { return filament.Node{Type: "icon-entry"} }
 
+// NeedsEntryAttributeType requests column metadata only for implicit boolean mode.
+func (e *IconEntry) NeedsEntryAttributeType() bool { return e.boolean == nil }
+
 // LocalItemSupport lets a repeater preview icons without running server callbacks.
 func (e *IconEntry) LocalItemSupport() filament.LocalItemSupport {
 	if e.HasEntryCallbacks() || !e.DisplaysStateInBrowser() || e.boolean != nil && filament.HasCallbacks(*e.boolean) || filament.HasCallbacks(

@@ -120,7 +120,8 @@ abstract class Entry extends Component
         $required = $this->getRequiredAttributes($context);
 
         if ($this->hasState) {
-            return $required ?? ($this->state instanceof Closure ? null : []);
+            // A view already has its record. An omitted restriction doesn't request a read.
+            return $required ?? ($this->state instanceof Closure || $context->getSubjectScope()?->display !== null ? null : []);
         }
 
         return ($context->getEntryScope()['fromState'] ?? false) ? ($required ?? []) : [$this->getEntryPath($context), ...($required ?? [])];

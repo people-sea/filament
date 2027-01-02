@@ -1187,7 +1187,11 @@ class Tree
 
             $paths = ($entry->displayPaths === false ? $component->getRequiredAttributes($here) : $entry->displayPaths) ?? [];
         } else {
-            $paths = $entry->displayPaths === false ? $component->displayAttributes($here) : $entry->displayPaths;
+            if ($entry->displayPaths === false) {
+                $entry->displayPaths = $component->displayAttributes($here);
+            }
+
+            $paths = $entry->displayPaths;
         }
 
         // Preserve cast metadata without exposing the model as the callback subject.
@@ -1343,7 +1347,6 @@ class Tree
         }
 
         $here = $this->displayContext($entry, $here);
-        $entry->displayPaths = false;
 
         if ($loadedEntry !== null) {
             $component = $loadedEntry;
@@ -1363,6 +1366,7 @@ class Tree
         }
 
         $props = $display->props ?? $component->getProps($here);
+        $entry->displayPaths = false;
         $node += $component->getGridProps($here);
         $expressions = $here->getExpressions();
 

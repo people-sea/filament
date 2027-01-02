@@ -13,7 +13,11 @@ use Filament\Infolists\Concerns\HasColor;
 use Filament\Infolists\Concerns\HasEntryList;
 use Filament\Infolists\Concerns\HasIcon;
 use Filament\Schemas\Concerns\HasIconSize;
+use Filament\Subject\DisplaySubject;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Str;
 use UnitEnum;
 
 class IconEntry extends Entry
@@ -115,7 +119,9 @@ class IconEntry extends Entry
     /** @param object | class-string | null $record */
     protected function hasBooleanCast(Context $context, object | string | null $record, ?Attribute $attribute): bool
     {
-        if ($record !== null && $attribute !== null) {
+        $path = $this->getEntryPath($context);
+
+        if ($record !== null && $attribute !== null && ! str_contains($path, '.')) {
             return $attribute->getType($record) === 'bool';
         }
 
@@ -123,7 +129,47 @@ class IconEntry extends Entry
             $record = app($record);
         }
 
-        return $record instanceof Model && $record->hasCast($this->getEntryPath($context), ['bool', 'boolean']);
+        if (! $record instanceof Model) {
+            return false;
+        }
+
+        if (! str_contains($path, '.')) {
+            return $record->hasCast($path, ['bool', 'boolean']);
+        }
+
+        $entry = $context->getResolvedComponent();
+        $display = $entry?->subject?->getDisplaySubject();
+        $relationshipPath = Str::beforeLast($path, '.');
+        $field = Str::afterLast($path, '.');
+
+        if ($display !== null) {
+            $paths = $entry->displayPaths === false ? $this->displayAttributes($context) : $entry->displayPaths;
+
+            if (($paths !== null && ! in_array($path, $paths, true)) || ! $display->canViewRelationship($relationshipPath, $field)) {
+                return false;
+            }
+        }
+
+        foreach (explode('.', $relationshipPath) as $name) {
+            if ($record->hasAttribute($name)) {
+                return false;
+            }
+
+            // Inspect the declaration without resolving the relationship's results.
+            if (DisplaySubject::isRelationship($record, $name)) {
+                $relationship = Relation::noConstraints(static fn () => $record->{$name}());
+                $record = $relationship instanceof Relation && ! $relationship instanceof MorphTo ? $relationship->getRelated() : null;
+            } else {
+                $record = $record->getRelations()[$name] ?? null;
+            }
+
+            if (! $record instanceof Model) {
+                return false;
+            }
+        }
+
+        return ($display === null || DisplaySubject::isVisible($field, $record->getVisible(), $record->getHidden()))
+            && $record->hasCast($field, ['bool', 'boolean']);
     }
 
     protected function getValueProps(Context $context, mixed $state, array $parameters): array

@@ -551,6 +551,23 @@ class Resource
     public function declaredAttributes(?array $only = null, array &$declared = [], bool $forRecord = false, bool $forWrite = false): array
     {
         $attributes = [];
+
+        foreach ($this->attributeDefinitions($only, $declared, $forRecord, $forWrite) as $name => $attribute) {
+            if ($forWrite || $this->allowsRead($attribute)) {
+                $attributes[$name] = $attribute;
+            }
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * @param  list<string> | null  $only
+     * @param  array<string, true>  $declared
+     * @return iterable<string, Attribute>
+     */
+    private function attributeDefinitions(?array $only, array &$declared = [], bool $forRecord = false, bool $forWrite = false): iterable
+    {
         $provider = [];
         $allowedNames = $forWrite ? null : ($forRecord ? $this->source?->getRecordOnly() : $this->source?->getOnly());
 
@@ -585,16 +602,14 @@ class Resource
                     $attribute = $attribute->forSource($original);
                 }
 
-                if ($forWrite || ($allowed && (($only === null) || in_array($name, $only, true)) && $this->allowsRead($attribute))) {
-                    $attributes[$name] = $attribute;
+                if ($forWrite || ($allowed && (($only === null) || in_array($name, $only, true)))) {
+                    yield $name => $attribute;
                 }
             }
         }
 
         // Inherited choices can refer to source attributes this resource doesn't expose.
         $declared += array_fill_keys(array_keys($provider), true);
-
-        return $attributes;
     }
 
     public function form(?Schema $form): static
@@ -720,26 +735,60 @@ class Resource
                 return $record;
             };
 
+            $attributes = $resource->displayAttributeResolver();
+
             return app(DisplaySubject::class, [
-                'read' => static function (?array $paths) use ($resource, $find, &$preloaded): array {
+                'read' => static function (?array $paths) use ($resource, $find, &$preloaded, $attributes): array {
                     $record = $find();
 
-                    return $record instanceof Record ? $resource->getViewData($record, $paths) : $resource->displayValues($record, $paths, $preloaded);
+                    return $record instanceof Record
+                        ? $resource->getViewData($record, $paths, $attributes)
+                        : $resource->displayValues($record, $preloaded, $attributes($record, $paths));
                 },
                 'record' => $find,
+                'resource' => $resource,
+                'attributes' => $attributes,
                 'model' => $resource->source === null ? $resource->getModel() : null,
             ]);
         };
     }
 
     /**
+     * Share access decisions for one display record, even when a relationship has no rows.
+     *
+     * @return Closure(Model, array<array-key, mixed> | null): array<string, Attribute>
+     *
+     * @internal
+     */
+    public function displayAttributeResolver(): Closure
+    {
+        $remaining = null;
+        $allowed = [];
+
+        return function (Model $record, ?array $paths) use (&$remaining, &$allowed): array {
+            $remaining ??= iterator_to_array($this->attributeDefinitions(null));
+            $only = $paths === null ? null : array_flip(array_filter($paths, is_string(...)));
+            $requested = $only === null ? $remaining : array_intersect_key($remaining, $only);
+
+            if ($requested !== []) {
+                $readable = array_filter($requested, $this->allowsRead(...));
+                $allowed += $this->viewableAttributes($this->visibleAttributes($record, $readable), $record);
+                $remaining = array_diff_key($remaining, $requested);
+            }
+
+            return $only === null ? $allowed : array_intersect_key($allowed, $only);
+        };
+    }
+
+    /**
      * @param  array<array-key, mixed> | null  $paths
+     * @param  Closure(Model, array<array-key, mixed> | null): array<string, Attribute>  $resolveAttributes
      * @param  array<array-key, mixed>  $preloaded
      * @return array<string, mixed>
      *
      * @internal
      */
-    public function getViewData(Model | Record $record, ?array $paths, array $preloaded = []): array
+    public function getViewData(Model | Record $record, ?array $paths, Closure $resolveAttributes, array $preloaded = []): array
     {
         if ($record instanceof Record) {
             $only = $paths === null ? null : array_values(array_filter($paths, is_string(...)));
@@ -748,7 +797,7 @@ class Resource
         }
 
         if ($this->hasDeclaredAttributes()) {
-            $attributes = $this->viewableAttributes($this->readableDisplayAttributes($record, $paths === null ? null : array_values(array_filter($paths, is_string(...)))), $record);
+            $attributes = $resolveAttributes($record, $paths);
 
             // Collection fields load their own authorized rows and options, never a scalar column.
             foreach (array_keys($attributes) as $path) {
@@ -759,7 +808,7 @@ class Resource
                 }
             }
 
-            return $this->displayValues($record, $paths, $preloaded, $attributes);
+            return $this->displayValues($record, $preloaded, $attributes);
         }
 
         $paths ??= array_keys($record->getAttributes());
@@ -769,7 +818,7 @@ class Resource
             $attributes[$path] = Attribute::make($path);
         }
 
-        return $this->displayValues($record, $paths, $preloaded, $this->visibleAttributes($record, $attributes));
+        return $this->displayValues($record, $preloaded, $this->visibleAttributes($record, $attributes));
     }
 
     /** @internal */
@@ -808,14 +857,12 @@ class Resource
     }
 
     /**
-     * @param  array<array-key, mixed> | null  $paths
      * @param  array<array-key, mixed>  $preloaded
-     * @param  array<string, Attribute> | null  $attributes
+     * @param  array<string, Attribute>  $attributes
      * @return array<string, mixed>
      */
-    private function displayValues(Model $record, ?array $paths, array $preloaded, ?array $attributes = null): array
+    private function displayValues(Model $record, array $preloaded, array $attributes): array
     {
-        $attributes ??= $this->viewableAttributes($this->readableDisplayAttributes($record, $paths === null ? null : array_values(array_filter($paths, is_string(...)))), $record);
         $columns = $this->getTableDefinition()->getColumns() ?? [];
         $relationships = null;
 

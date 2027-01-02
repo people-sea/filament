@@ -43,7 +43,11 @@ class ViewSchema
     public static function subject(?Resource $resource, Model | Record $record, ?Closure $mutate = null, bool $replace = false): DisplaySubject
     {
         $preloaded = $record instanceof Model ? $record->getRelations() : [];
-        $read = static fn (?array $paths): array => $resource?->getViewData($record, $paths, $preloaded) ?? ($record instanceof Model ? $record->attributesToArray() : []);
+        $attributes = $resource?->displayAttributeResolver();
+        $read = $resource !== null && $attributes !== null
+            ? static fn (?array $paths): array => $resource->getViewData($record, $paths, $attributes, $preloaded)
+            : static fn (): array => $record instanceof Model ? $record->attributesToArray() : [];
+        $allowsAttribute = null;
 
         if ($mutate !== null) {
             $data = $read(null);
@@ -52,6 +56,7 @@ class ViewSchema
 
             // Inferred relationships are requested by the schema, not part of the model's own attributes.
             $inferRelationships = $record instanceof Model && ! $replace && ! $resource?->hasDeclaredAttributes();
+            $allowsAttribute = static fn (string $path): bool => array_key_exists($path, $values) || (! $replace && ! array_key_exists($path, $data));
             $read = static function (?array $paths) use ($values, $inferRelationships, $read): array {
                 $related = $inferRelationships ? array_filter($paths ?? [], static fn (mixed $path): bool => is_string($path) && str_contains($path, '.')) : [];
 
@@ -63,6 +68,8 @@ class ViewSchema
             'read' => $read,
             'record' => static fn (): Model | Record => $record,
             'resource' => $resource,
+            'attributes' => $resource?->hasDeclaredAttributes() ? $attributes : null,
+            'allowsAttribute' => $allowsAttribute,
         ]);
     }
 

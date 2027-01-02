@@ -16,6 +16,7 @@ use Filament\Resources\ListSummaries;
 use Filament\Resources\Record;
 use Filament\Resources\RecordCursorPaginator;
 use Filament\Resources\Resource;
+use Filament\Subject\DisplaySubject;
 use Filament\Tables\Columns\Summarizers\Summarizer;
 use Filament\Tables\Enums\PaginationMode;
 use Illuminate\Database\Eloquent\Builder;
@@ -39,8 +40,6 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use LogicException;
-use ReflectionMethod;
-use ReflectionNamedType;
 use stdClass;
 
 trait ReadsModels
@@ -742,11 +741,7 @@ trait ReadsModels
 
     private function validateDisplayRelationship(Model $model, string $name): void
     {
-        $method = method_exists($model, $name) ? new ReflectionMethod($model, $name) : null;
-        $type = $method?->getReturnType();
-
-        if (! $method?->isPublic() || $method->isStatic() || $method->getNumberOfRequiredParameters()
-            || ! $type instanceof ReflectionNamedType || ! in_array($type->getName(), [BelongsTo::class, HasOne::class, HasMany::class, MorphMany::class, BelongsToMany::class, MorphToMany::class], true)) {
+        if (! DisplaySubject::isRelationship($model, $name)) {
             throw new LogicException("Expected a public relationship [{$name}] returning BelongsTo, HasOne, HasMany, MorphMany, BelongsToMany or MorphToMany.");
         }
     }
@@ -875,11 +870,7 @@ trait ReadsModels
         $visible = $record->getVisible();
         $hidden = $record->getHidden();
 
-        return array_filter($attributes, static function (string $path) use ($visible, $hidden): bool {
-            $name = Str::before($path, '.');
-
-            return (! $visible || in_array($name, $visible, true)) && ! in_array($name, $hidden, true) && ! in_array($path, $hidden, true);
-        }, ARRAY_FILTER_USE_KEY);
+        return array_filter($attributes, static fn (string $path): bool => DisplaySubject::isVisible($path, $visible, $hidden), ARRAY_FILTER_USE_KEY);
     }
 
     /**

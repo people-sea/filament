@@ -137,7 +137,10 @@ class Organization extends Model
     }
 }
 
-class Task extends Model {}
+class Task extends Model
+{
+    protected $casts = ['open' => 'bool'];
+}
 
 class Label extends Model {}
 
@@ -2162,6 +2165,27 @@ it('keeps a projected boolean cast without exposing the model to entry callbacks
         ->assertJsonPath('props.page.schema.0.props.state', true)
         ->assertJsonPath('props.page.schema.0.props.tooltip', 'active');
     expect(DB::getQueryLog())->toHaveCount(1);
+});
+
+it('uses the related model’s boolean cast only for readable resource attributes', function (): void {
+    DB::statement('create table tasks (id integer primary key, project_id integer, open boolean)');
+    DB::table('tasks')->insert(['id' => 1, 'project_id' => 1, 'open' => false]);
+    $projects = Resource::make(Project::class)->relationships(['tasks', 'firstTask'])->attributes([
+        Attribute::make('tasks.open'),
+        Attribute::make('firstTask.open')->readable(false),
+    ]);
+    Panel::make('admin')->guestAccess()->resources([$projects])->pages([Page::make('overview')->content(Schema::make()->subject($projects->getRecordSubject(1))->components([
+        IconEntry::make('tasks.open'),
+        IconEntry::make('firstTask.open'),
+    ]))])->register();
+
+    DB::enableQueryLog();
+    $this->get('/admin/overview', ['X-Inertia' => 'true'])->assertOk()
+        ->assertJsonPath('props.page.schema.0.props.items.0.state', false)
+        ->assertJsonPath('props.page.schema.0.props.items.0.boolean', true)
+        ->assertJsonPath('props.page.schema.1.props.state', null)
+        ->assertJsonPath('props.page.schema.1.props.boolean', false);
+    expect(DB::getQueryLog())->toHaveCount(2);
 });
 
 it('keeps display relationships and counts out of ordinary resource reads', function (): void {

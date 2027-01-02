@@ -66,6 +66,31 @@ it('uses each repeated model’s boolean cast and leaves untyped values alone', 
         ->and($nodes[1]['props']->boolean)->toBeFalse();
 });
 
+it('uses the related model’s casts instead of the parent’s casts or the state', function (): void {
+    $post = new class extends Model
+    {
+        protected $casts = ['active' => 'boolean'];
+    };
+    $author = new class extends Model
+    {
+        protected $casts = ['is_admin' => 'bool'];
+    };
+    $post->setRelation('author', $author->forceFill(['is_admin' => 0, 'active' => true]));
+    $schema = Schema::make()->subject($post)->components([
+        IconEntry::make('author.is_admin'),
+        IconEntry::make('author.is_admin')->boolean(false),
+        IconEntry::make('author.active'),
+        IconEntry::make('author.active')->boolean(),
+    ]);
+    $nodes = Schema::render($schema, new Context(Request::create('/')));
+
+    expect($nodes[0]['props']->state)->toBeFalse()
+        ->and($nodes[0]['props']->boolean)->toBeTrue()
+        ->and($nodes[1]['props']->boolean)->toBeFalse()
+        ->and($nodes[2]['props']->boolean)->toBeFalse()
+        ->and($nodes[3]['props']->boolean)->toBeTrue();
+});
+
 it('replaces both boolean settings together and evaluates only the selected fallbacks', function (): void {
     $unused = static fn (): never => throw new RuntimeException('Unused fallback');
     $entry = IconEntry::make('active')->state('0')

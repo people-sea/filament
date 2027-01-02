@@ -16,6 +16,10 @@ type displaySubject struct {
 	modelType    reflect.Type
 	load         func(*Context, []string) (map[string]any, error)
 	relationship func(*Context, string) (*viewRelationship, error)
+	relatedType  func(*Context, string) (reflect.Type, error)
+	allowsPath   func(string) bool
+	definitions  attributeDefinitions
+	readable     map[string]bool
 	rows         map[string]*subjectScope
 	// record finds the record for attribute checks. It never reaches the browser.
 	record    func(*Context) (any, error)
@@ -95,16 +99,57 @@ func (r *Resource[T]) GetRecordSubject(key any) *Subject {
 			if _, err := find(ctx); err != nil {
 				return nil, err
 			}
-			attributes, err := resource.readableAttributes(ctx, paths)
+			attributes, err := resource.displayAttributes(ctx, subject, paths)
 			if err != nil {
 				return nil, err
 			}
 
 			return resource.displayValues(ctx, record, attributes)
 		}
+		subject.relatedType = func(ctx *Context, path string) (reflect.Type, error) {
+			return resource.relatedAttributeType(ctx, subject, record, path, false)
+		}
 
 		return subject, nil
 	})
+}
+
+// Share readability decisions, including denials, between the projection and
+// type checks. A missing related row says nothing about the column's access.
+func (r *Resource[T]) displayAttributes(ctx *Context, display *displaySubject, paths []string) ([]*Attribute, error) {
+	if display.readable == nil {
+		definitions, err := r.attributeDefinitions(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		display.definitions = definitions
+		display.readable = map[string]bool{}
+	}
+
+	return display.definitions.selectReadable(ctx, paths, display.readable)
+}
+
+func (r *Resource[T]) relatedAttributeType(ctx *Context, display *displaySubject, record *T, path string, infer bool) (reflect.Type, error) {
+	var attributes []*Attribute
+	if infer {
+		attributes = []*Attribute{NewAttribute(path)}
+	} else {
+		var err error
+		attributes, err = r.viewAttributes(ctx, display, record, []string{path})
+		if err != nil {
+			return nil, err
+		}
+	}
+	fields, err := r.modelFields(ctx, attributes)
+	if err != nil {
+		return nil, err
+	}
+	field := fields[path].columnType
+	for field != nil && field.Kind() == reflect.Pointer {
+		field = field.Elem()
+	}
+
+	return field, nil
 }
 
 func (r *Resource[T]) displayValues(ctx *Context, record *T, attributes []*Attribute) (map[string]any, error) {
@@ -126,6 +171,7 @@ func (r *modelRecords[T]) displayValues(ctx *Context, record *T, attributes []*A
 
 type displayReader interface {
 	displayAttributes(*Context) ([]string, error)
+	displayAttributePath(*Context, []string) string
 }
 
 // Batch entries through ordinary layouts. A lazy target plans its own
@@ -213,7 +259,21 @@ func (s *displaySubject) read(ctx *Context, entry *entry, reader displayReader) 
 	}
 	delete(s.requested, entry)
 
-	return s.scoped(ctx, paths)
+	values, err := s.scoped(ctx, paths)
+	if err != nil {
+		return nil, err
+	}
+	ctx.where.relatedType = nil
+	typed, ok := reader.(interface{ NeedsEntryAttributeType() bool })
+	if !ok || !typed.NeedsEntryAttributeType() || s.relatedType == nil {
+		return values, nil
+	}
+	path := reader.displayAttributePath(ctx, paths)
+	if strings.Contains(path, ".") && (s.allowsPath == nil || s.allowsPath(path)) {
+		ctx.where.relatedType, err = s.relatedType(ctx, path)
+	}
+
+	return values, err
 }
 
 // scoped returns the values at paths, loading every pending path first.

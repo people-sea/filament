@@ -5,11 +5,20 @@ namespace Filament\Subject;
 use Closure;
 use Filament\Context;
 use Filament\Forms\Components\Field;
+use Filament\Resources\Attribute;
 use Filament\Resources\Resource;
 use Filament\Schemas\ResolvedComponent;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
+use ReflectionMethod;
+use ReflectionNamedType;
 
 /** @internal */
 class DisplaySubject
@@ -32,17 +41,57 @@ class DisplaySubject
      * @param  Closure(list<string>|null): array<string, mixed>  $read
      * @param  (Closure(): (object | null)) | null  $record
      * @param  class-string<Model> | null  $model
+     * @param  (Closure(Model, list<string> | null): array<string, Attribute>) | null  $attributes
+     * @param  (Closure(string): bool) | null  $allowsAttribute
      */
     public function __construct(
         private readonly Closure $read,
         private readonly ?Closure $record = null,
         private readonly ?Resource $resource = null,
         public readonly ?string $model = null,
+        private readonly ?Closure $attributes = null,
+        private readonly ?Closure $allowsAttribute = null,
     ) {}
 
-    public function canViewRelationship(string $name): bool
+    public static function isRelationship(Model $model, string $name): bool
     {
-        return ($record = $this->getRecord()) instanceof Model && $this->resource?->canViewRelationship($record, $name);
+        $method = method_exists($model, $name) ? new ReflectionMethod($model, $name) : null;
+        $type = $method?->getReturnType();
+
+        return $method?->isPublic() && ! $method->isStatic() && ! $method->getNumberOfRequiredParameters()
+            && $type instanceof ReflectionNamedType && in_array($type->getName(), [BelongsTo::class, HasOne::class, HasMany::class, MorphMany::class, BelongsToMany::class, MorphToMany::class], true);
+    }
+
+    /**
+     * @param  array<string>  $visible
+     * @param  array<string>  $hidden
+     */
+    public static function isVisible(string $path, array $visible, array $hidden): bool
+    {
+        $name = Str::before($path, '.');
+
+        return (! $visible || in_array($name, $visible, true)) && ! in_array($name, $hidden, true) && ! in_array($path, $hidden, true);
+    }
+
+    public function canViewRelationship(string $name, ?string $field = null): bool
+    {
+        if ($this->resource === null || ! ($record = $this->getRecord()) instanceof Model) {
+            return false;
+        }
+
+        if ($field !== null) {
+            $path = $name . '.' . $field;
+
+            if ($this->allowsAttribute !== null && ! ($this->allowsAttribute)($path)) {
+                return false;
+            }
+
+            if ($this->attributes !== null) {
+                return in_array($name, $this->resource->getRelationships(), true) && isset(($this->attributes)($record, [$path])[$path]);
+            }
+        }
+
+        return $this->resource->canViewRelationship($record, $name, $field);
     }
 
     /** @return array{bool, mixed} */

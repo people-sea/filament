@@ -12,6 +12,7 @@ import (
 
 	"github.com/filamentphp/filament-laravel-go/internal/slots"
 	"github.com/filamentphp/filament-laravel-go/internal/wire"
+	"go.laravel.com/db"
 )
 
 // EntryBase gives a custom entry [ComponentBase] and the settings shared by
@@ -87,7 +88,7 @@ func NewEntryLabelBase[Self any](self Self, name string) EntryLabelBase[Self] {
 func (e *EntryLabelBase[Self]) EntryName() string { return e.name }
 
 // EntryAttributeType returns the declared type of the entry's model field,
-// ignoring pointers. A map subject or an unknown field has no declared type.
+// following relationships and ignoring pointers. Unknown fields return nil.
 func (e *EntryLabelBase[Self]) EntryAttributeType(ctx *Context) reflect.Type {
 	record := ctx.SubjectType()
 	if ctx.subject != nil && ctx.subject.modelType != nil {
@@ -96,12 +97,30 @@ func (e *EntryLabelBase[Self]) EntryAttributeType(ctx *Context) reflect.Type {
 	if record == nil || record.Kind() != reflect.Struct {
 		return nil
 	}
-	attribute := NewAttribute(join(ctx.where.entryScope.subjectPath, e.name))
-	if e.attributeCase != nil {
-		attribute = e.attributeCase.Attribute()
+
+	path := join(ctx.where.entryScope.subjectPath, e.name)
+	if strings.Contains(path, ".") && (ctx.subject.modelType != nil || ctx.subject.view != nil) {
+		return ctx.where.relatedType
+	}
+	for strings.Contains(path, ".") {
+		name, rest, _ := strings.Cut(path, ".")
+		field, ok := record.FieldByNameFunc(func(field string) bool { return db.ColumnName(field) == name })
+		if !ok || !field.IsExported() || field.Tag.Get("json") == "-" {
+			return nil
+		}
+		kind, _ := modelTag(field)
+		one := (kind == "belongs_to" || kind == "has_one") && field.Type.Kind() == reflect.Pointer
+		many := (kind == "has_many" || kind == "belongs_to_many") && field.Type.Kind() == reflect.Slice
+		if !one && !many || field.Type.Elem().Kind() != reflect.Struct {
+			return nil
+		}
+		record, path = field.Type.Elem(), rest
+	}
+	if e.attributeCase != nil && path == e.name {
+		return e.attributeCase.Attribute().Type(reflect.New(record).Interface())
 	}
 
-	return attribute.Type(reflect.New(record).Interface())
+	return NewAttribute(path).Type(reflect.New(record).Interface())
 }
 
 // EntryDisplayItems reads a collection on a map subject, or previews the
@@ -163,6 +182,17 @@ func (e *EntryBase[Self]) displayAttributes(ctx *Context) ([]string, error) {
 	}
 
 	return names, err
+}
+
+func (e *EntryBase[Self]) displayAttributePath(ctx *Context, paths []string) string {
+	path := join(ctx.where.entryScope.subjectPath, e.name)
+	// A view has its own record, so a fixed state doesn't need to request a read.
+	fixedView := ctx.subject.view != nil && e.state != nil && e.requires.value == nil && !e.requires.hasCallback()
+	if paths == nil || slices.Contains(paths, path) || fixedView {
+		return path
+	}
+
+	return ""
 }
 
 // Default replaces missing, nil or blank state and takes the same inputs as [EntryBase.State].

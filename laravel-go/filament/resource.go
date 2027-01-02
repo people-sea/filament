@@ -1277,14 +1277,25 @@ func resolveAttributeGroups(ctx context.Context, attributes []ResourceAttribute,
 }
 
 func (d attributeDefinitions) readable(ctx context.Context, only []string) ([]*Attribute, error) {
+	return d.selectReadable(ctx, only, nil)
+}
+
+func (d attributeDefinitions) selectReadable(ctx context.Context, only []string, decisions map[string]bool) ([]*Attribute, error) {
 	var readableAttributes []*Attribute
 	for _, attribute := range d {
 		if only != nil && !slices.Contains(only, attribute.name) {
 			continue
 		}
-		readable, err := isReadable(ctx, attribute.readable, attribute.readableUsing)
-		if err != nil {
-			return nil, err
+		readable, checked := decisions[attribute.name]
+		if !checked {
+			var err error
+			readable, err = isReadable(ctx, attribute.readable, attribute.readableUsing)
+			if err != nil {
+				return nil, err
+			}
+			if decisions != nil {
+				decisions[attribute.name] = readable
+			}
 		}
 		if readable {
 			readableAttributes = append(readableAttributes, attribute)
